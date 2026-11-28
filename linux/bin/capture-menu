@@ -81,7 +81,12 @@ read -r mon_name mon_x mon_y mon_scale < <(
 [[ -n $mon_scale && $mon_scale != null ]] || mon_scale=1
 timings+=("monitor=$(now_us)")
 
-if [[ -n $mon_name ]]; then
+if [[ -n ${CAPTURE_MENU_FRAME:-} && -s $CAPTURE_MENU_FRAME ]]; then
+    # Frame ya capturado por quien llama (grid-shot): la grilla de hyprexpo sólo
+    # se puede congelar con el overview abierto, y para cuando el overlay puede
+    # tomar el teclado ya se cerró. No volver a capturar acá.
+    cp -- "$CAPTURE_MENU_FRAME" "$frame"
+elif [[ -n $mon_name ]]; then
     grim -t ppm -o "$mon_name" "$frame" 2>/dev/null || grim -t ppm "$frame" 2>/dev/null
 else
     grim -t ppm "$frame" 2>/dev/null

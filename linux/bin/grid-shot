@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Captura la GRILLA de hyprexpo con la grilla abierta y la abre en capture-menu
+# para elegir zona y dibujar encima.
+#
+# Por qué en este orden:
+#   1. grim congela la pantalla MIENTRAS la grilla está dibujada. Es el único
+#      momento en que la grilla existe en pantalla; después ya no hay nada que
+#      capturar (el escritorio es otra cosa).
+#   2. recién ahí se cierra el overview. El submap `hyprexpo` tiene un catchall
+#      que se come cualquier tecla: con la grilla abierta, el overlay no podría
+#      ni cerrarse con Escape ni usar sus atajos.
+#   3. capture-menu levanta el overlay sobre ESE frame (CAPTURE_MENU_FRAME), sin
+#      volver a congelar: así lo que se elige/dibuja es la grilla, no el
+#      escritorio que quedó detrás.
+#
+# El PNG final sale de capture-menu como cualquier otra captura (Pictures +
+# portapapeles). Se usa desde PrintScreen dentro de la grilla (navigation.lua).
+set -uo pipefail
+
+STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/grid-shot"
+mkdir -p "$STATE_DIR"
+frame="$STATE_DIR/frame.ppm"
+
+notify() {
+    notify-send -u critical -g "󰅚" --app-name grid-shot "$1" "$2" 2>/dev/null || true
+}
+
+rm -f "$frame"
+if ! grim -t ppm "$frame" 2>/dev/null || [[ ! -s $frame ]]; then
+    notify "No se pudo capturar la grilla" "grim no devolvió imagen"
+    exit 1
+fi
+
+# Submap de vuelta a default: sin esto el catchall de hyprexpo se traga las
+# teclas del overlay (Escape, Ctrl+C, los atajos de la barra).
+hyprctl dispatch hyprexpo:expo close >/dev/null 2>&1 || true
+
+export CAPTURE_MENU_FRAME="$frame"
+exec ~/.local/bin/capture-menu image
