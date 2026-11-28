@@ -17,15 +17,16 @@ manejadores de teclado que con un teclado físico.
 | A (0) | **sin mapeo**: el motor lo usa para el clic del puntero |
 | B (1) | `Escape` |
 | X (2) | `Backspace` |
-| Y (3) | `Tab` |
+| Y (3) | **sin mapeo**: el motor lo usa para abrir la grilla |
 | **L1 / L (4)** | **sesión anterior** (conversación/agente anterior) |
 | **R1 / R (5)** | **sesión siguiente** |
 | ZL / L2 (6) | workspace anterior |
 | ZR / R2 (7) | workspace siguiente |
 | Select / − (8) | **sin mapeo**: lo usa el motor para el dictado |
 | Start / + (9) | foco al compositor de DSH (solo fuera de un campo y sin diálogo/menú abierto) |
-| L3 (10) | conversación nueva |
+| L3 (10) | `Tab` |
 | R3 (11) | `Enter` |
+| Home (16) | **sin mapeo**: el motor lo usa para abrir la grilla |
 | Palanca izquierda | sin mapeo por defecto (`sticks: true` la vuelve a poner como flechas) |
 
 Las acciones de sesión y workspace no mandan teclas: usan los servicios del
