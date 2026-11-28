@@ -363,7 +363,7 @@ window.__ModuleLoader__.load({
                   : 3;
             return { id, group, updatedAt: summary.updatedAt || 0 };
           })
-          .filter(Boolean)
+          .filter((entry) => entry !== undefined && entry.group < 3)
           .sort((left, right) => left.group - right.group
             || (left.group === 2 ? left.updatedAt - right.updatedAt : right.updatedAt - left.updatedAt));
       };
@@ -497,6 +497,14 @@ window.__ModuleLoader__.load({
       const frame = (now) => {
         if (stopped) return;
         rafId = win.requestAnimationFrame(frame);
+
+        // Sin foco en esta pestaña no se manda nada: si hay otra ventana o el
+        // lanzador encima, el mando no debe actuar acá detrás.
+        const focused = typeof win.document?.hasFocus === "function" ? win.document.hasFocus() : true;
+        if (!focused) {
+          releaseAll();
+          return;
+        }
 
         const wanted = desiredKeys(cfg);
         for (const [id, record] of held) {

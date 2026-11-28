@@ -622,7 +622,7 @@ index 2e4271f..2b23a0c 100644
          // Ocupado = existe y tiene ventanas. Un espacio vacio del set tambien
          // sirve: no se ve en la grilla dinamica, asi que para el usuario es
          // igual de nuevo, y evita crear IDs sueltos cada vez que se hace clic.
-@@ -723,7 +730,46 @@ bool COverview::selectVisibleToken(const std::string& token) {
+@@ -723,7 +730,72 @@ bool COverview::selectVisibleToken(const std::string& token) {
      return selectVisibleIndex(visibleIndex);
  }
  
@@ -643,6 +643,32 @@ index 2e4271f..2b23a0c 100644
 +        return false;
 +
 +    const HyprexpoCanvas::SCell target{cell->first + dx, cell->second + dy};
++
++    // Regla del dueno: el lienzo parte de los 9 y solo se expande cuando hace
++    // falta. Del 5 se llega al 6 aunque este vacio, pero del 6 vacio no se
++    // pasa al 21: para salir del set base hay que estar usando el espacio de
++    // salida (tener una ventana ahi). Asi no se camina sobre celdas vacias.
++    {
++        const auto        planned  = canvas.cells.find(target);
++        const WORKSPACEID targetID = planned == canvas.cells.end() ? WORKSPACE_INVALID : planned->second;
++        const bool        outsideBase =
++            targetID == WORKSPACE_INVALID || targetID < gridStartID || targetID >= gridStartID + gridSlots;
++        if (outsideBase) {
++            const auto source = canvas.cells.find(*cell);
++            bool       sourceHasWindows = false;
++            if (source != canvas.cells.end()) {
++                for (const auto& ws : State::workspaceState()->workspacesCopy()) {
++                    if (ws && ws->m_id == source->second) {
++                        sourceHasWindows = ws->getWindowCount() > 0;
++                        break;
++                    }
++                }
++            }
++            if (!sourceHasWindows)
++                return false;
++        }
++    }
++
 +    if (!HyprexpoCanvas::indexForCell(target, canvas, cols, rows, reverseRows)) {
 +        // Fuera de la vista: el lienzo crece hacia esa direccion.
 +        canvas.viewCol += dx;

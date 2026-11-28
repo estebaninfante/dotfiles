@@ -314,6 +314,43 @@ test("R recorre los 5 agentes sin repetir y L vuelve atrás", () => {
   harness.cleanup();
 });
 
+test("sin foco en la pestaña no manda teclas", () => {
+  const harness = createHarness();
+  mount(harness);
+  harness.window.document.hasFocus = () => false;
+
+  press(harness, 12);
+  tick(harness, 0);
+
+  assert.equal(harness.events.length, 0);
+  harness.cleanup();
+});
+
+test("R no entra a sesiones inactivas, solo a las activas", () => {
+  const harness = createHarness();
+  const opened = [];
+  let current = "idle";
+  const byId = { idle: { updatedAt: 900 }, work: { updatedAt: 100, running: true } };
+  const status = new Map([["work", { running: true }]]);
+  const sessions = {
+    list: { getSnapshot: () => ({ ids: ["idle", "work"], byId }) },
+    retainInfo: (id) => ({ getSnapshot: () => ({ retainedBy: { mainView: id === current ? 1 : 0 } }) }),
+  };
+  const uiWorkspace = { openSession(id) { opened.push(id); current = id; } };
+  const workspaces = { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } };
+  mount(harness, undefined, { sessions, uiWorkspace, workspaces, uiSession: { sessionStatus: { getSnapshot: () => status } } });
+
+  press(harness, 5);
+  tick(harness, 0);
+  press(harness, 5, false);
+  tick(harness, 100);
+  press(harness, 5);
+  tick(harness, 200);
+
+  assert.deepEqual(opened, ["work"]);
+  harness.cleanup();
+});
+
 test("con una pregunta abierta la cruceta elige opciones", () => {
   const harness = createHarness();
   const picked = [];
@@ -349,7 +386,7 @@ test("L y R cambian de sesión con los servicios del arnés", () => {
   const opened = [];
   let current = "a";
   const sessions = {
-    list: { getSnapshot: () => ({ ids: ["a", "b", "c"], byId: {} }) },
+    list: { getSnapshot: () => ({ ids: ["a", "b", "c"], byId: { a: { running: true }, b: { running: true }, c: { running: true } } }) },
     retainInfo: (id) => ({
       getSnapshot: () => ({ retainedBy: { mainView: id === current ? 1 : 0 } }),
     }),
@@ -361,7 +398,8 @@ test("L y R cambian de sesión con los servicios del arnés", () => {
     },
   };
   const workspaces = { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } };
-  mount(harness, undefined, { sessions, uiWorkspace, workspaces });
+  const status = new Map(["a", "b", "c"].map((id) => [id, { running: true }]));
+  mount(harness, undefined, { sessions, uiWorkspace, workspaces, uiSession: { sessionStatus: { getSnapshot: () => status } } });
 
   press(harness, 5);
   tick(harness, 0);

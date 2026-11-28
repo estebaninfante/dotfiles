@@ -117,6 +117,15 @@ if ! grep -q "CanvasGrid.cpp" "$SRC/Makefile" \
     exit 1
 fi
 
+# Guard: el lienzo solo se expande con necesidad (el espacio del que se sale
+# tiene ventanas). Sin esto vuelve a dejar caminar sobre celdas vacias (el 6
+# vacio como trampolin al 21).
+if ! grep -q "Regla del dueno: el lienzo parte de los 9" "$SRC/OverviewInteraction.cpp"; then
+    echo "error: el patch perdio el gating de expansion del lienzo" >&2
+    echo "       ver linux/patches/hyprexpo-canvas.patch y hyprexpo-changes.md" >&2
+    exit 1
+fi
+
 # Guard: el clic en el fondo tiene que abrir un espacio nuevo. Sin esto el clic
 # vuelve a no hacer nada (es lo que hacia antes: solo se consumia el evento).
 if ! grep -q "closeSelectingNewWorkspace" "$SRC/OverviewInteraction.cpp" \
