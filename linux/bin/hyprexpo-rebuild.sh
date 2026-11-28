@@ -63,6 +63,21 @@ git -C "$SRC" apply "$HERE/../patches/hyprexpo-selection-scale.patch"
 # Octavo patch: etiqueta arriba del tile (en el hueco, no sobre la ventana), sólo
 # en espacios con ventanas, y outline fino en las celdas vacías ("acá podés caer").
 git -C "$SRC" apply "$HERE/../patches/hyprexpo-label-above.patch"
+# Noveno patch: ventanas dentro de cada tile. La cruceta elige la ventana del
+# espacio enfocado (con su marco adentro del tile), L/R cambia de espacio,
+# ZR+cruceta mueve la ventana elegida al espacio vecino y al caer se enfoca esa
+# ventana. Dispatchers nuevos: kb_win / kb_movewin.
+git -C "$SRC" apply "$HERE/../patches/hyprexpo-kb-windows.patch"
+
+# Guard: la navegación por ventanas tiene que estar en el build.
+if ! grep -q "hyprexpo:kb_win" "$SRC/Dispatchers.cpp" \
+    || ! grep -q "hyprexpo:kb_movewin" "$SRC/Dispatchers.cpp" \
+    || ! grep -q "COverview::onKbWindow" "$SRC/OverviewInteraction.cpp" \
+    || ! grep -q "COverview::onKbMoveWindow" "$SRC/OverviewInteraction.cpp"; then
+    echo "error: el patch perdio la navegacion por ventanas (kb_win/kb_movewin)" >&2
+    echo "       ver linux/patches/hyprexpo-kb-windows.patch y hyprexpo-changes.md" >&2
+    exit 1
+fi
 
 # Guard: la etiqueta tiene que quedar arriba y no mostrarse en vacíos.
 if ! grep -q "plugin:hyprexpo:label_above" "$SRC/PluginConfig.cpp" \

@@ -73,6 +73,20 @@ if plugin ~= nil then
         hl.bind("up",    function() plugin.kb_focus("up")    end, { repeating = true })
         hl.bind("down",  function() plugin.kb_focus("down")  end, { repeating = true })
         hl.bind("RETURN", function() plugin.kb_confirm() end)
+        -- Ventanas dentro del espacio enfocado (lo mismo que la cruceta del
+        -- mando): TAB avanza, SHIFT+TAB retrocede. Al confirmar, cae en el
+        -- espacio con esa ventana enfocada.
+        if plugin.kb_win ~= nil then
+            hl.bind("TAB", function() plugin.kb_win("next") end)
+            hl.bind("SHIFT + TAB", function() plugin.kb_win("prev") end)
+            -- Mover la ventana elegida al espacio vecino en esa dirección
+            -- (lo mismo que ZR + cruceta en el mando).
+            if plugin.kb_movewin ~= nil then
+                for _, destino in ipairs({ "left", "right", "up", "down" }) do
+                    hl.bind("SHIFT + " .. destino, function() plugin.kb_movewin(destino) end)
+                end
+            end
+        end
         hl.bind(main_mod .. " + Y", function() expo_ui_toggle() end)
         -- Números y teclas de workspace: cada tecla es un paso en su dirección
         -- (8 y C = arriba, 2 y W = abajo, etc.). Se atan juntos porque son el

@@ -73,6 +73,9 @@ function createHarness({ tagName = "BODY" } = {}) {
     querySelector(selector) {
       return selector === "[data-composer-input]" ? composer : null;
     },
+    querySelectorAll() {
+      return [];
+    },
   };
 
   const window = {
@@ -268,6 +271,79 @@ test("el orden prioriza preguntas, terminadas sin abrir, trabajando y cierre", (
   harness.cleanup();
 });
 
+test("R recorre los 5 agentes sin repetir y L vuelve atrás", () => {
+  const harness = createHarness();
+  const opened = [];
+  let current = "w1";
+  const byId = {
+    w1: { updatedAt: 100, running: true },
+    w2: { updatedAt: 200, running: true },
+    w3: { updatedAt: 300, running: true },
+    w4: { updatedAt: 400, running: true },
+    w5: { updatedAt: 500, running: true },
+  };
+  const status = new Map(Object.keys(byId).map((id) => [id, { running: true }]));
+  const sessions = {
+    list: { getSnapshot: () => ({ ids: ["w1", "w2", "w3", "w4", "w5"], byId }) },
+    retainInfo: (id) => ({ getSnapshot: () => ({ retainedBy: { mainView: id === current ? 1 : 0 } }) }),
+  };
+  const uiWorkspace = {
+    openSession(id) {
+      opened.push(id);
+      current = id;
+    },
+  };
+  const workspaces = { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } };
+  const uiSession = { sessionStatus: { getSnapshot: () => status } };
+  mount(harness, undefined, { sessions, uiWorkspace, workspaces, uiSession });
+
+  const pressAndRelease = (button, at) => {
+    press(harness, button);
+    tick(harness, at);
+    press(harness, button, false);
+    tick(harness, at + 20);
+  };
+
+  for (let round = 0; round < 5; round += 1) pressAndRelease(5, round * 100);
+  assert.deepEqual(opened, ["w2", "w3", "w4", "w5", "w1"]);
+
+  opened.length = 0;
+  pressAndRelease(4, 700);
+  pressAndRelease(4, 800);
+  assert.deepEqual(opened, ["w5", "w4"]);
+  harness.cleanup();
+});
+
+test("con una pregunta abierta la cruceta elige opciones", () => {
+  const harness = createHarness();
+  const picked = [];
+  const options = [
+    {
+      checked: true,
+      getAttribute(name) { return name === "aria-checked" ? String(this.checked) : null; },
+      click() { options.forEach((option) => { option.checked = false; }); this.checked = true; picked.push(options.indexOf(this)); },
+    },
+    {
+      checked: false,
+      getAttribute(name) { return name === "aria-checked" ? String(this.checked) : null; },
+      click() { options.forEach((option) => { option.checked = false; }); this.checked = true; picked.push(options.indexOf(this)); },
+    },
+  ];
+  mount(harness);
+  harness.window.document.querySelectorAll = (selector) => (
+    String(selector).includes("data-option-row") ? options : []
+  );
+
+  press(harness, 13);
+  tick(harness, 0);
+  press(harness, 13, false);
+  press(harness, 12);
+  tick(harness, 100);
+
+  assert.deepEqual(picked, [1, 0]);
+  harness.cleanup();
+});
+
 test("L y R cambian de sesión con los servicios del arnés", () => {
   const harness = createHarness();
   const opened = [];
@@ -293,8 +369,12 @@ test("L y R cambian de sesión con los servicios del arnés", () => {
   tick(harness, 140);
   press(harness, 5);
   tick(harness, 200);
+  assert.deepEqual(opened, ["b", "c"]);
 
-  assert.deepEqual(opened, ["b", "a"]);
+  press(harness, 5, false);
+  press(harness, 4);
+  tick(harness, 300);
+  assert.deepEqual(opened, ["b", "c", "b"]);
   harness.cleanup();
 });
 

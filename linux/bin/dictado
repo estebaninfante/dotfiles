@@ -37,6 +37,7 @@ Variables:
   DICTADO_IDIOMA     idioma (default es)
   DICTADO_MAX_S      tope de grabación en segundos (default 180)
   DICTADO_ENTREGA    "auto" (default: portapapeles y si falla teclear), "pegar" o "teclear"
+  DICTADO_FONDO      a qué volumen baja el resto mientras grabás (0-1, default 0.35; 0 lo apaga)
 """
 
 from __future__ import annotations
@@ -96,6 +97,7 @@ CARPETA = os.path.join(RUNTIME, "dictado")
 PID = os.path.join(CARPETA, "grabando.pid")
 CRUDO = os.path.join(CARPETA, "grabando.f32")
 MIC_BUSY = os.path.join(CARPETA, "mic-busy")
+ATENUADO = os.path.join(CARPETA, "fondo.json")
 ESTADO_JSON = os.path.join(CARPETA, "estado.json")
 ENVIAR = os.path.join(CARPETA, "enviar")
 CANCELAR = os.path.join(CARPETA, "cancelar")
@@ -221,6 +223,192 @@ def microfono_actual() -> str:
         elif es_el_bueno and limpia.startswith("Description:"):
             return limpia[len("Description:"):].strip() or nombre
     return nombre
+
+
+# --- bajar el resto mientras grabás ---------------------------------------
+
+def _nivel_fondo() -> float:
+    try:
+        nivel = float(os.environ.get("DICTADO_FONDO", "0.35"))
+    except ValueError:
+        nivel = 0.35
+    return max(0.0, min(1.0, nivel))
+
+
+def _pactl_json(*args: str) -> list[dict]:
+    try:
+        salida = subprocess.run(
+            ["pactl", "-f", "json", *args], check=True, capture_output=True,
+            text=True, timeout=4).stdout
+        datos = json.loads(salida or "[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    return [d for d in datos if isinstance(d, dict)] if isinstance(datos, list) else []
+
+
+def _volumenes(stream: dict) -> list[int]:
+    try:
+        return [int(canal.get("value", 0)) for canal in (stream.get("volume") or {}).values()]
+    except (AttributeError, TypeError, ValueError):
+        return []
+
+
+def _poner_volumen(indice: int, volumenes: list[int]) -> None:
+    if indice < 0 or not volumenes:
+        return
+    try:
+        subprocess.run(
+            ["pactl", "set-sink-input-volume", str(indice),
+             *(str(max(0, v)) for v in volumenes)],
+            check=False, capture_output=True, timeout=4)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _app_del_stream(stream: dict) -> str:
+    props = stream.get("properties") or {}
+    return str(props.get("application.name") or props.get("application.process.binary") or "")
+
+
+class Fondo:
+    """Baja el audio de las demás apps mientras grabás y lo devuelve al cerrar.
+
+    Se guarda el volumen de cada stream antes de tocarlo. El estado también va
+    a disco: si el grabador muere de golpe, el próximo dictado devuelve el
+    volumen original en vez de dejarlo bajo para siempre.
+    """
+
+    def __init__(self):
+        self.guardados: dict[int, list[int]] = {}
+        self.de_app: dict[str, list[int]] = {}
+        self.activo = False
+        self.nivel = 1.0
+
+    def bajar(self) -> None:
+        self._recuperar()
+        self.nivel = _nivel_fondo()
+        if self.nivel <= 0 or self.nivel >= 1:
+            return
+        self.activo = True
+        for stream in _pactl_json("list", "sink-inputs"):
+            self._recordar(stream)
+        self._guardar()
+        self._aplicar()
+
+    def alcanzar(self) -> None:
+        """Baja también lo que empezó a sonar después de arrancar."""
+        if not self.activo:
+            return
+        vivos = set()
+        nuevos = False
+        for stream in _pactl_json("list", "sink-inputs"):
+            indice = self._indice(stream)
+            if indice < 0:
+                continue
+            vivos.add(indice)
+            if indice not in self.guardados and self._recordar(stream, conocido=True):
+                nuevos = True
+                _poner_volumen(indice, [round(v * self.nivel) for v in self.guardados[indice]])
+        for indice in set(self.guardados) - vivos:
+            del self.guardados[indice]
+        if nuevos:
+            self._guardar()
+
+    def devolver(self) -> None:
+        if not self.activo and not os.path.exists(ATENUADO):
+            return
+        for stream in _pactl_json("list", "sink-inputs"):
+            indice = self._indice(stream)
+            original = self.guardados.get(indice)
+            if not original:
+                continue
+            # Sólo se deshace nuestro cambio: si otro actor (Orión, el usuario)
+            # tocó el volumen mientras dictabas, ese valor manda.
+            esperado = [round(v * self.nivel) for v in original]
+            if self._parecido(_volumenes(stream), esperado):
+                _poner_volumen(indice, original)
+        self.guardados.clear()
+        self.de_app.clear()
+        self.activo = False
+        try:
+            os.unlink(ATENUADO)
+        except OSError:
+            pass
+
+    # --- detalles ---
+
+    @staticmethod
+    def _indice(stream: dict) -> int:
+        try:
+            return int(stream.get("index", -1))
+        except (TypeError, ValueError):
+            return -1
+
+    @staticmethod
+    def _parecido(actual: list[int], esperado: list[int]) -> bool:
+        return (len(actual) == len(esperado)
+                and all(abs(a - b) <= 1 for a, b in zip(actual, esperado)))
+
+    def _recordar(self, stream: dict, conocido: bool = False) -> bool:
+        """Guarda el volumen actual del stream, salvo que esté pausado.
+
+        `conocido` es para un stream que apareció en medio del dictado: si la
+        app ya estaba, se usa su volumen original (WirePlumber le recuerda el
+        que dejamos bajo) y no el que trae ahora.
+        """
+        indice, app = self._indice(stream), _app_del_stream(stream)
+        volumenes = _volumenes(stream)
+        if indice < 0 or not volumenes or stream.get("corked"):
+            return False
+        if conocido and app:
+            original = self.de_app.get(app)
+            if original and len(original) == len(volumenes):
+                volumenes = original
+        self.guardados[indice] = volumenes
+        if app:
+            self.de_app.setdefault(app, volumenes)
+        return True
+
+    def _aplicar(self) -> None:
+        for indice, original in self.guardados.items():
+            _poner_volumen(indice, [round(v * self.nivel) for v in original])
+
+    def _guardar(self) -> None:
+        datos = [{"app": app, "volumen": volumenes}
+                 for app, volumenes in self.de_app.items() if volumenes]
+        try:
+            os.makedirs(CARPETA, exist_ok=True)
+            with open(ATENUADO, "w", encoding="utf-8") as fh:
+                json.dump(datos, fh)
+        except OSError:
+            pass
+
+    def _recuperar(self) -> None:
+        """Devuelve el volumen que dejó bajo un grabador muerto de golpe."""
+        try:
+            with open(ATENUADO, encoding="utf-8") as fh:
+                datos = json.load(fh)
+        except (OSError, ValueError):
+            return
+        apps = {}
+        for dato in datos if isinstance(datos, list) else []:
+            if not isinstance(dato, dict):
+                continue
+            try:
+                app = str(dato.get("app", ""))
+                volumenes = [int(v) for v in dato.get("volumen", [])]
+            except (TypeError, ValueError):
+                continue
+            if app and volumenes:
+                apps[app] = volumenes
+        for stream in _pactl_json("list", "sink-inputs"):
+            app = _app_del_stream(stream)
+            if app in apps:
+                _poner_volumen(self._indice(stream), apps[app])
+        try:
+            os.unlink(ATENUADO)
+        except OSError:
+            pass
 
 
 def publicar(estado: str, nivel: float = 0.0, desde: float = 0,
@@ -1069,22 +1257,31 @@ def grabar(no_escribir: bool = False) -> int:
         avisar("Dictado", f"No pude abrir el micrófono: {exc}", 3000)
         return 1
 
-    tope = time.time() + MAX_S
-    while pedido["valor"] == "" and grabador.poll() is None and time.time() < tope:
-        publicar("grabando", nivel_del_audio(CRUDO, 0), arranque, microfono)
-        time.sleep(0.1)
-    if grabador.poll() is None:
-        grabador.terminate()
-        for _ in range(20):
-            if grabador.poll() is not None:
-                break
-            time.sleep(0.1)
-        else:
-            grabador.kill()
+    fondo = Fondo()
+    fondo.bajar()
     try:
-        grabador.wait(timeout=5)
-    except subprocess.SubprocessError:
-        pass
+        tope = time.time() + MAX_S
+        siguiente = 0.0
+        while pedido["valor"] == "" and grabador.poll() is None and time.time() < tope:
+            publicar("grabando", nivel_del_audio(CRUDO, 0), arranque, microfono)
+            if time.time() >= siguiente:
+                fondo.alcanzar()
+                siguiente = time.time() + 0.5
+            time.sleep(0.1)
+        if grabador.poll() is None:
+            grabador.terminate()
+            for _ in range(20):
+                if grabador.poll() is not None:
+                    break
+                time.sleep(0.1)
+            else:
+                grabador.kill()
+        try:
+            grabador.wait(timeout=5)
+        except subprocess.SubprocessError:
+            pass
+    finally:
+        fondo.devolver()
 
     if pedido["valor"] == "":
         pedido["valor"] = "cancelar" if leer_flag(CANCELAR) else "corte"

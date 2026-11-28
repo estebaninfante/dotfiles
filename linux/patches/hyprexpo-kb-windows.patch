@@ -1,0 +1,396 @@
+diff --git a/Dispatchers.cpp b/Dispatchers.cpp
+index 4e6e092..f91f142 100644
+--- a/Dispatchers.cpp
++++ b/Dispatchers.cpp
+@@ -45,6 +45,8 @@ static SDispatchResult onKbConfirmDispatcher(std::string arg);
+ static SDispatchResult onKbSelectNumberDispatcher(std::string arg);
+ static SDispatchResult onKbSelectTokenDispatcher(std::string arg);
+ static SDispatchResult onKbSelectIndexDispatcher(std::string arg);
++static SDispatchResult onKbWindowDispatcher(std::string arg);
++static SDispatchResult onKbMoveWindowDispatcher(std::string arg);
+ static SDispatchResult onMovePreviewWindowDispatcher(std::string arg);
+ static SDispatchResult onScrollingDebugDispatcher(std::string arg);
+ static SDispatchResult onScrollingInputTestDispatcher(std::string arg);
+@@ -461,6 +463,14 @@ static int luaKbSelectIndex(lua_State* L) {
+     return luaDispatchResult(L, "hyprexpo.kb_selecti", onKbSelectIndexDispatcher(luaIntegerArg(L, 1, "hyprexpo.kb_selecti")));
+ }
+ 
++static int luaKbWindow(lua_State* L) {
++    return luaDispatchResult(L, "hyprexpo.kb_win", onKbWindowDispatcher(luaStringArg(L, 1, "hyprexpo.kb_win")));
++}
++
++static int luaKbMoveWindow(lua_State* L) {
++    return luaDispatchResult(L, "hyprexpo.kb_movewin", onKbMoveWindowDispatcher(luaStringArg(L, 1, "hyprexpo.kb_movewin")));
++}
++
+ static int luaGesture(lua_State* L) {
+     luaL_checktype(L, 1, LUA_TTABLE);
+ 
+@@ -672,6 +682,34 @@ static SDispatchResult onKbSelectIndexDispatcher(std::string arg) {
+     return {};
+ }
+ 
++// Cruceta dentro de la grilla: elegir la ventana del espacio enfocado.
++static SDispatchResult onKbWindowDispatcher(std::string arg) {
++    auto* const OV = activeOverview();
++    if (!OV)
++        return {};
++
++    arg = lowerString(trimString(arg));
++    if (!(arg == "next" || arg == "prev" || arg == "up" || arg == "down" || arg == "left" || arg == "right"))
++        return {.success = false, .error = "invalid arg. expected next|prev|up|down|left|right"};
++
++    OV->onKbWindow(arg);
++    return {};
++}
++
++// Mover la ventana elegida al espacio vecino (misma ruta que el drag con mouse).
++static SDispatchResult onKbMoveWindowDispatcher(std::string arg) {
++    auto* const OV = activeOverview();
++    if (!OV)
++        return {};
++
++    const auto move = Hyprexpo::parseMoveDirection(arg);
++    if (!move)
++        return {.success = false, .error = "invalid arg. expected left|right|up|down|up-left|up-right|down-left|down-right"};
++
++    OV->onKbMoveWindow(move->dx, move->dy);
++    return {};
++}
++
+ static SDispatchResult onMovePreviewWindowDispatcher(std::string arg) {
+     auto* const OV = activeOverview();
+     if (!OV)
+@@ -804,6 +842,8 @@ void registerHyprexpoDispatchers() {
+     HyprlandAPI::addDispatcherV2(PHANDLE, "hyprexpo:kb_selectn", onKbSelectNumberDispatcher);
+     HyprlandAPI::addDispatcherV2(PHANDLE, "hyprexpo:kb_select", onKbSelectTokenDispatcher);
+     HyprlandAPI::addDispatcherV2(PHANDLE, "hyprexpo:kb_selecti", onKbSelectIndexDispatcher);
++    HyprlandAPI::addDispatcherV2(PHANDLE, "hyprexpo:kb_win", onKbWindowDispatcher);
++    HyprlandAPI::addDispatcherV2(PHANDLE, "hyprexpo:kb_movewin", onKbMoveWindowDispatcher);
+     HyprlandAPI::addDispatcherV2(PHANDLE, "hyprexpo:move_window", onMovePreviewWindowDispatcher);
+     HyprlandAPI::addDispatcherV2(PHANDLE, "hyprexpo:scrolling_debug", onScrollingDebugDispatcher);
+     HyprlandAPI::addDispatcherV2(PHANDLE, "hyprexpo:scrolling_input_test", onScrollingInputTestDispatcher);
+@@ -816,5 +856,7 @@ void registerHyprexpoDispatchers() {
+     HyprlandAPI::addLuaFunction(PHANDLE, "hyprexpo", "kb_selectn", luaKbSelectNumber);
+     HyprlandAPI::addLuaFunction(PHANDLE, "hyprexpo", "kb_select", luaKbSelectToken);
+     HyprlandAPI::addLuaFunction(PHANDLE, "hyprexpo", "kb_selecti", luaKbSelectIndex);
++    HyprlandAPI::addLuaFunction(PHANDLE, "hyprexpo", "kb_win", luaKbWindow);
++    HyprlandAPI::addLuaFunction(PHANDLE, "hyprexpo", "kb_movewin", luaKbMoveWindow);
+     HyprlandAPI::addLuaFunction(PHANDLE, "hyprexpo", "gesture", luaGesture);
+ }
+diff --git a/IOverviewSession.hpp b/IOverviewSession.hpp
+index 59f35f5..86628b3 100644
+--- a/IOverviewSession.hpp
++++ b/IOverviewSession.hpp
+@@ -39,6 +39,10 @@ class IOverviewSession {
+     virtual void close(bool switchToSelection = true) = 0;
+     virtual bool selectHoveredWorkspace() = 0;
+     virtual bool onKbMoveFocus(const std::string& direction) = 0;
++    // Ventana elegida dentro del tile enfocado (cruceta) y mover esa ventana al
++    // espacio vecino. Sólo la grilla de workspaces las implementa.
++    virtual bool onKbWindow(const std::string& direction) = 0;
++    virtual bool onKbMoveWindow(int dx, int dy) = 0;
+     virtual bool onKbConfirm() = 0;
+     virtual bool onKbSelectNumber(int number) = 0;
+     virtual bool onKbSelectToken(int visibleIndex) = 0;
+diff --git a/Overview.hpp b/Overview.hpp
+index 37b6ec2..e0f9b5e 100644
+--- a/Overview.hpp
++++ b/Overview.hpp
+@@ -71,6 +71,10 @@ class COverview final : public IOverviewSession {
+ 
+     // keyboard navigation interface
+     bool          onKbMoveFocus(const std::string& dir);
++    // Ventana elegida DENTRO del tile enfocado (cruceta): rota next/prev en el
++    // orden espacial de las ventanas del espacio. Y moverla al tile vecino.
++    bool          onKbWindow(const std::string& dir);
++    bool          onKbMoveWindow(int dx, int dy);
+     bool          onKbConfirm();
+     bool          onKbSelectNumber(int num);
+     bool          onKbSelectToken(int visibleIdx);
+@@ -140,6 +144,13 @@ class COverview final : public IOverviewSession {
+     bool       moveFocus(int dx, int dy);
+     int        tileForWorkspaceID(int wsid) const;
+     int        tileForVisibleIndex(int vIdx) const;
++    int        visibleIndexForTile(int tileIndex) const;
++    // Ventanas del espacio de un tile, ordenadas en lectura (arriba->abajo,
++    // izquierda->derecha) para que la cruceta recorrido tenga sentido.
++    std::vector<PHLWINDOW> windowsInTile(int tileIndex) const;
++    // La ventana elegida pertenece al espacio del tile enfocado (si no, se
++    // ignora: al cambiar de espacio la seleccion vieja deja de valer).
++    bool       kbWindowOnFocusedTile() const;
+     // Lienzo: asientos de la vista 3x3 desde el estado persistido, corrimiento
+     // al empujar el borde y asiento de los espacios que aparecen por fuera del
+     // set del monitor (agentes). Ver CanvasGrid.hpp.
+@@ -192,6 +203,8 @@ class COverview final : public IOverviewSession {
+     int                          openedID  = -1;
+     int                          closeOnID = -1;
+     int                          kbFocusID = -1;
++    // Ventana elegida con la cruceta dentro del tile enfocado (null = tile).
++    PHLWINDOW                    kbWindow;
+     int                          hoveredID = -1;
+     bool                         submapActive = false;
+     int                          hoverSelectTileID = -1;
+diff --git a/OverviewInteraction.cpp b/OverviewInteraction.cpp
+index 2b23a0c..696b18d 100644
+--- a/OverviewInteraction.cpp
++++ b/OverviewInteraction.cpp
+@@ -299,6 +299,72 @@ int COverview::tileForVisibleIndex(int vIdx) const {
+     return -1;
+ }
+ 
++int COverview::visibleIndexForTile(int tileIndex) const {
++    if (!isTileValid(tileIndex))
++        return -1;
++
++    int seen = 0;
++    for (int i = 0; i < (int)images.size(); ++i) {
++        if (images[i].workspaceID == WORKSPACE_INVALID)
++            continue;
++        if (i == tileIndex)
++            return seen;
++        ++seen;
++    }
++    return -1;
++}
++
++std::vector<PHLWINDOW> COverview::windowsInTile(int tileIndex) const {
++    std::vector<PHLWINDOW> result;
++    if (!isTileValid(tileIndex))
++        return result;
++
++    PHLWORKSPACE workspace = images[tileIndex].pWorkspace;
++    if (!workspace) {
++        for (const auto& candidate : State::workspaceState()->workspacesCopy()) {
++            if (candidate && candidate->m_id == images[tileIndex].workspaceID) {
++                workspace = candidate;
++                break;
++            }
++        }
++    }
++    if (!workspace)
++        return result;
++
++    for (const auto& window : Desktop::windowState()->windows()) {
++        if (!windowVisibleOnWorkspace(window, workspace))
++            continue;
++        result.push_back(window);
++    }
++
++    // Orden de lectura (arriba->abajo, izquierda->derecha) para que la cruceta
++    // avance como se lee la pantalla.
++    std::stable_sort(result.begin(), result.end(), [](const PHLWINDOW& left, const PHLWINDOW& right) {
++        const auto A = left->getWindowMainSurfaceBox();
++        const auto B = right->getWindowMainSurfaceBox();
++        if (std::abs(A.y - B.y) > 4.0)
++            return A.y < B.y;
++        return A.x < B.x;
++    });
++    return result;
++}
++
++bool COverview::kbWindowOnFocusedTile() const {
++    if (!kbWindow || !isTileValid(kbFocusID))
++        return false;
++
++    PHLWORKSPACE workspace = images[kbFocusID].pWorkspace;
++    if (!workspace) {
++        for (const auto& candidate : State::workspaceState()->workspacesCopy()) {
++            if (candidate && candidate->m_id == images[kbFocusID].workspaceID) {
++                workspace = candidate;
++                break;
++            }
++        }
++    }
++    return workspace && kbWindow->m_workspace == workspace;
++}
++
+ Vector2D COverview::tilePointToWorkspacePoint(int id, const Vector2D& localPoint) const {
+     const auto MON = pMonitor.lock();
+     if (!MON)
+@@ -891,6 +957,101 @@ bool COverview::onKbMoveFocus(const std::string& dir) {
+     return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, move->dy));
+ }
+ 
++bool COverview::onKbWindow(const std::string& dir) {
++    if (closing)
++        return false;
++
++    ensureKbFocusInitialized();
++    const auto windows = windowsInTile(kbFocusID);
++    if (windows.empty())
++        return false;
++
++    int step = 0;
++    if (dir == "next" || dir == "down" || dir == "right" || dir == "down-right")
++        step = 1;
++    else if (dir == "prev" || dir == "up" || dir == "left" || dir == "up-left")
++        step = -1;
++    else
++        return false;
++
++    int current = -1;
++    for (size_t i = 0; i < windows.size(); ++i) {
++        if (windows[i] == kbWindow) {
++            current = (int)i;
++            break;
++        }
++    }
++
++    // Primera pulsación: entra por el principio (o el final, si va para atrás).
++    if (current < 0)
++        current = step > 0 ? -1 : 0;
++
++    int next = current + step;
++    if (next < 0)
++        next = (int)windows.size() - 1;
++    if (next >= (int)windows.size())
++        next = 0;
++
++    kbWindow = windows[(size_t)next];
++    damage();
++    return true;
++}
++
++// Mueve la ventana elegida al tile vecino en esa direccion (misma ruta que el
++// drag con el mouse: moveWindowBetweenVisibleIndices, que crea el espacio si
++// hace falta y redibuja los dos tiles).
++bool COverview::onKbMoveWindow(int dx, int dy) {
++    if (closing || (dx == 0 && dy == 0))
++        return false;
++
++    ensureKbFocusInitialized();
++    if (!isTileValid(kbFocusID))
++        return false;
++
++    PHLWINDOW window = kbWindow;
++    if (!window || !kbWindowOnFocusedTile()) {
++        const auto windows = windowsInTile(kbFocusID);
++        if (windows.empty())
++            return false;
++        window = windows.back(); // la de arriba de todo, como el drag sin ventana
++    }
++
++    int target = -1;
++    if (canvasMode) {
++        // El lienzo ya razona en celdas visuales: el vecino es +1 celda.
++        const auto cell = HyprexpoCanvas::cellForIndex(kbFocusID, canvas, gridShape.cols, gridShape.rows, reverseRows);
++        if (!cell)
++            return false;
++        const auto index = HyprexpoCanvas::indexForCell({cell->first + dx, cell->second + dy}, canvas, gridShape.cols, gridShape.rows, reverseRows);
++        if (!index)
++            return false; // fuera de la vista: no se mueve (se ve el lienzo primero)
++        target = *index;
++    } else {
++        const int cols = std::max(1, gridShape.cols);
++        const int rows = std::max(1, gridShape.rows);
++        const int x    = kbFocusID % cols;
++        const int y    = kbFocusID / cols;
++        if (x + dx < 0 || x + dx >= cols || y + dy < 0 || y + dy >= rows)
++            return false;
++        target = (x + dx) + (y + dy) * cols;
++    }
++
++    if (target == kbFocusID || !isTileValid(target))
++        return false;
++
++    const int sourceVisible = visibleIndexForTile(kbFocusID);
++    const int targetVisible = visibleIndexForTile(target);
++    if (sourceVisible < 0 || targetVisible < 0)
++        return false;
++
++    if (!moveWindowBetweenVisibleIndices((size_t)sourceVisible, (size_t)targetVisible, window))
++        return false;
++
++    kbWindow.reset();
++    damage();
++    return true;
++}
++
+ bool COverview::onKbConfirm() {
+     if (closing)
+         return false;
+diff --git a/OverviewRender.cpp b/OverviewRender.cpp
+index f22ccb1..acd1758 100644
+--- a/OverviewRender.cpp
++++ b/OverviewRender.cpp
+@@ -199,6 +199,11 @@ void COverview::applyCloseTarget(int SAFEID, bool switchToSelection) {
+             Animation::Workspace::startAnimation(OLDWS, Animation::Workspace::ANIMATION_TYPE_OUT, false, true);
+         }
+ 
++        // Si venias con una ventana elegida en la grilla (cruceta), caer ahi la
++        // enfoca en vez de dejar el foco en cualquier ventana del espacio.
++        if (CHANGE && kbWindow && kbWindow->m_workspace == MON->m_activeWorkspace)
++            Desktop::focusState()->fullWindowFocus(kbWindow, Desktop::FOCUS_REASON_SWITCH_TO_WINDOW_HARD);
++
+         startedOn = MON->m_activeWorkspace;
+     }
+ }
+@@ -1110,6 +1115,34 @@ void COverview::fullRender() {
+         }
+     }
+ 
++    // Ventana elegida con la cruceta: se marca adentro del tile, mapeando su
++    // caja real del monitor al tile (así se ve cuál de las ventanas del espacio
++    // es la que va a recibir el foco / la que se va a mover).
++    if (!closing && kbWindowOnFocusedTile() && kbFocusID >= 0 && kbFocusID < (int)tileBoxes.size()) {
++        const auto WBOX = kbWindow->getWindowMainSurfaceBox();
++        const auto& TBOX = tileBoxes[kbFocusID];
++        if (WBOX.w > 0 && WBOX.h > 0 && TBOX.w > 0 && TBOX.h > 0 && MON->m_size.x > 0 && MON->m_size.y > 0 && !use3D) {
++            const double sx = TBOX.w / (double)MON->m_size.x;
++            const double sy = TBOX.h / (double)MON->m_size.y;
++            CBox ring{
++                TBOX.x + (WBOX.x - MON->m_position.x) * sx,
++                TBOX.y + (WBOX.y - MON->m_position.y) * sy,
++                WBOX.w * sx,
++                WBOX.h * sy,
++            };
++            ring.round();
++
++            const std::string spec = Hyprexpo::resolveBorderSpec(std::string{*PBCOLFOC}, std::string{*PBGREFOC});
++            Hyprexpo::SColorRGBA parsed;
++            CHyprColor color = CHyprColor{1.0, 1.0, 1.0, 1.0};
++            if (Hyprexpo::parseSolidColorSpec(spec, parsed))
++                color = CHyprColor{parsed.r, parsed.g, parsed.b, parsed.a};
++
++            const int width = std::max(2, (int)**PBWIDTH);
++            Render::GL::g_pHyprOpenGL->renderBorder(ring, color, {.round = std::max(0, FOCUS_ROUND_SCALED), .roundingPower = ROUND_PWR, .borderSize = width});
++        }
++    }
++
+     if (entryAnimationPending)
+         damage();
+ }
+diff --git a/ScrollingOverview.cpp b/ScrollingOverview.cpp
+index 01ec65b..cb5c225 100644
+--- a/ScrollingOverview.cpp
++++ b/ScrollingOverview.cpp
+@@ -977,6 +977,15 @@ bool CScrollingOverview::onKbConfirm() {
+     return true;
+ }
+ 
++bool CScrollingOverview::onKbWindow(const std::string&) {
++    // La vista de scrolling no tiene tiles de workspace: no aplica.
++    return false;
++}
++
++bool CScrollingOverview::onKbMoveWindow(int, int) {
++    return false;
++}
++
+ bool CScrollingOverview::onKbSelectNumber(int number) {
+     return selectWorkspaceByID(number);
+ }
+diff --git a/ScrollingOverview.hpp b/ScrollingOverview.hpp
+index 0d82685..b5dd65f 100644
+--- a/ScrollingOverview.hpp
++++ b/ScrollingOverview.hpp
+@@ -42,6 +42,8 @@ class CScrollingOverview final : public IOverviewSession {
+     void close(bool switchToSelection = true) override;
+     bool selectHoveredWorkspace() override;
+     bool onKbMoveFocus(const std::string& direction) override;
++    bool onKbWindow(const std::string& direction) override;
++    bool onKbMoveWindow(int dx, int dy) override;
+     bool onKbConfirm() override;
+     bool onKbSelectNumber(int number) override;
+     bool onKbSelectToken(int visibleIndex) override;

@@ -116,6 +116,28 @@ window.__ModuleLoader__.load({
       return cfg;
     }
 
+    const QUESTION_OPTION = '[data-option-row] button[role="radio"], [data-option-row] button[role="checkbox"]';
+
+    /** Opciones del panel de pregunta abierto, en orden. */
+    function questionOptions() {
+      try {
+        return Array.from(window.document.querySelectorAll(QUESTION_OPTION));
+      } catch {
+        return [];
+      }
+    }
+
+    /** Elige la opción anterior o siguiente; el clic selecciona, no envía. */
+    function chooseQuestionOption(delta) {
+      const options = questionOptions();
+      if (options.length < 2) return;
+      const selected = options.findIndex((button) => button.getAttribute("aria-checked") === "true");
+      const from = selected === -1 ? (delta > 0 ? -1 : options.length) : selected;
+      const index = Math.min(options.length - 1, Math.max(0, from + delta));
+      const target = options[index];
+      if (target && typeof target.click === "function") target.click();
+    }
+
     function isTyping(element) {
       if (!element || typeof element.tagName !== "string") return false;
       const tag = element.tagName.toUpperCase();
@@ -239,7 +261,16 @@ window.__ModuleLoader__.load({
       };
 
       for (const [index, spec] of Object.entries(cfg.dpad)) {
-        if (spec && pressed(Number(index))) wanted.set(idOf(spec), spec);
+        if (!spec || !pressed(Number(index))) continue;
+        // Con una pregunta abierta, arriba/abajo elige opciones en vez de
+        // mandar flechas (el composer no las usa para eso).
+        const buttonIndex = Number(index);
+        if ((buttonIndex === 12 || buttonIndex === 13) && questionOptions().length > 1) {
+          const action = buttonIndex === 12 ? "questionPrev" : "questionNext";
+          wanted.set("action:" + action, { action });
+          continue;
+        }
+        wanted.set(idOf(spec), spec);
       }
 
       for (const [index, spec] of Object.entries(cfg.buttons)) {
@@ -334,9 +365,12 @@ window.__ModuleLoader__.load({
           })
           .filter(Boolean)
           .sort((left, right) => left.group - right.group
-            || (left.group === 2 ? left.updatedAt - right.updatedAt : right.updatedAt - left.updatedAt))
-          .map((entry) => entry.id);
+            || (left.group === 2 ? left.updatedAt - right.updatedAt : right.updatedAt - left.updatedAt));
       };
+      /** Sesiones ya visitadas con R, con el grupo que tenían al visitarlas. */
+      const seen = new Map();
+      /** Pila de sesiones por las que pasó R, para que L vuelva atrás. */
+      const history = [];
       const moveSession = (delta) => {
         const sessions = service("sessions");
         const workspace = service("uiWorkspace");
@@ -349,15 +383,39 @@ window.__ModuleLoader__.load({
         } catch {
           return;
         }
-        const ids = sessionQueue(state, archived);
-        if (!ids.length) return;
-        // Prioridad absoluta: cada pulsación salta al primero de la cola que
-        // no sea el actual (preguntas, después verdes, después trabajando).
+        const queue = sessionQueue(state, archived);
+        if (!queue.length) return;
+        const exists = (id) => queue.some((entry) => entry.id === id);
+        // Atrás: vuelve por el historial de visitas, no a la última de la cola.
+        if (delta < 0) {
+          while (history.length) {
+            const previous = history.pop();
+            if (exists(previous)) {
+              workspace.openSession(previous);
+              return;
+            }
+          }
+          return;
+        }
+        // Adelante: recorre la cola sin repetir; cada sesión se visita una vez
+        // por grupo. Si no queda ninguna sin visitar, se limpia y vuelve a empezar.
         const current = currentSession();
-        const candidates = ids.filter((id) => id !== current);
-        if (!candidates.length) return;
-        const next = delta > 0 ? candidates[0] : candidates[candidates.length - 1];
-        if (next !== undefined) workspace.openSession(next);
+        const eligible = () => queue.filter((entry) => entry.id !== current && seen.get(entry.id) !== entry.group);
+        let pool = eligible();
+        if (!pool.length) {
+          seen.clear();
+          pool = eligible();
+        }
+        if (!pool.length) return;
+        const pick = pool[0];
+        seen.set(pick.id, pick.group);
+        if (current !== undefined) {
+          const previous = queue.find((entry) => entry.id === current);
+          if (previous) seen.set(previous.id, previous.group);
+          history.push(current);
+          if (history.length > 50) history.shift();
+        }
+        workspace.openSession(pick.id);
       };
       const moveWorkspace = (delta) => {
         const workspaces = service("workspaces");
@@ -432,6 +490,8 @@ window.__ModuleLoader__.load({
         previousWorkspace: () => moveWorkspace(-1),
         nextWorkspace: () => moveWorkspace(1),
         newConversation: startConversation,
+        questionPrev: () => chooseQuestionOption(-1),
+        questionNext: () => chooseQuestionOption(1),
       };
 
       const frame = (now) => {
