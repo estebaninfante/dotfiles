@@ -1,0 +1,940 @@
+diff --git c/CanvasGrid.cpp i/CanvasGrid.cpp
+new file mode 100644
+index 0000000..891c0a0
+--- /dev/null
++++ i/CanvasGrid.cpp
+@@ -0,0 +1,232 @@
++#include "CanvasGrid.hpp"
++
++#include <algorithm>
++#include <filesystem>
++#include <fstream>
++#include <set>
++#include <sstream>
++
++namespace HyprexpoCanvas {
++
++namespace {
++
++bool isReserved(int64_t id, const std::vector<int64_t>& reserved) {
++    return std::find(reserved.begin(), reserved.end(), id) != reserved.end();
++}
++
++bool cellTaken(const SState& state, SCell cell) {
++    return state.cells.find(cell) != state.cells.end();
++}
++
++SCell nextFreeCell(const SState& state, int columns, int startRow) {
++    for (int row = std::max(0, startRow);; ++row) {
++        for (int col = 0; col < columns; ++col) {
++            const SCell candidate{col, row};
++            if (!cellTaken(state, candidate))
++                return candidate;
++        }
++    }
++}
++
++std::optional<SCell> cellOfWorkspace(const SState& state, int64_t workspaceID) {
++    for (const auto& [cell, id] : state.cells) {
++        if (id == workspaceID)
++            return cell;
++    }
++    return std::nullopt;
++}
++
++int rowsForSlots(int slots, int columns) {
++    if (columns <= 0)
++        return 1;
++    return (slots + columns - 1) / columns;
++}
++
++std::map<std::string, SState> readStateFile() {
++    std::ifstream file{statePath()};
++    if (!file)
++        return {};
++    std::ostringstream buffer;
++    buffer << file.rdbuf();
++    return parseAll(buffer.str());
++}
++
++} // namespace
++
++std::string statePath() {
++    if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg && *xdg)
++        return std::string{xdg} + "/hyprexpo/canvas.conf";
++    if (const char* home = std::getenv("HOME"); home && *home)
++        return std::string{home} + "/.local/state/hyprexpo/canvas.conf";
++    return "/tmp/hyprexpo-canvas.conf";
++}
++
++std::string serializeAll(const std::map<std::string, SState>& monitors) {
++    std::ostringstream out;
++    out << "# hyprexpo canvas v1\n";
++    for (const auto& [name, state] : monitors) {
++        if (name.empty())
++            continue;
++        out << "monitor " << name << "\n";
++        out << "view " << state.viewCol << " " << state.viewRow << "\n";
++        for (const auto& [cell, id] : state.cells)
++            out << "cell " << cell.first << " " << cell.second << " " << id << "\n";
++    }
++    return out.str();
++}
++
++std::map<std::string, SState> parseAll(const std::string& text) {
++    std::map<std::string, SState> monitors;
++    std::string                   current;
++    std::istringstream            in{text};
++    std::string                   line;
++    while (std::getline(in, line)) {
++        std::istringstream fields{line};
++        std::string        kind;
++        if (!(fields >> kind))
++            continue;
++        if (kind == "monitor") {
++            fields >> current;
++            if (!current.empty())
++                monitors.try_emplace(current);
++            continue;
++        }
++        if (current.empty() || !monitors.contains(current))
++            continue;
++
++        auto& state = monitors[current];
++        if (kind == "view") {
++            fields >> state.viewCol >> state.viewRow;
++        } else if (kind == "cell") {
++            int     col = 0;
++            int     row = 0;
++            int64_t id  = INVALID_ID;
++            if (fields >> col >> row >> id && id != INVALID_ID)
++                state.cells[{col, row}] = id;
++        }
++    }
++    return monitors;
++}
++
++std::optional<SState> loadForMonitor(const std::string& monitorName) {
++    if (monitorName.empty())
++        return std::nullopt;
++    auto monitors = readStateFile();
++    const auto found = monitors.find(monitorName);
++    if (found == monitors.end())
++        return std::nullopt;
++    return found->second;
++}
++
++bool saveForMonitor(const std::string& monitorName, const SState& state) {
++    if (monitorName.empty())
++        return false;
++
++    auto monitors = readStateFile();
++    monitors[monitorName] = state;
++
++    const auto path = statePath();
++    std::error_code error;
++    if (const auto parent = std::filesystem::path{path}.parent_path(); !parent.empty())
++        std::filesystem::create_directories(parent, error);
++
++    std::ofstream out{path, std::ios::trunc};
++    if (!out)
++        return false;
++    out << serializeAll(monitors);
++    return out.good();
++}
++
++void seedSet(SState& state, int64_t base, int slots, int columns, bool reverseRows) {
++    if (slots <= 0 || columns <= 0 || base == INVALID_ID)
++        return;
++
++    const int rows = rowsForSlots(slots, columns);
++    for (int offset = 0; offset < slots; ++offset) {
++        const int64_t id = base + offset;
++        // Ya tiene asiento (el usuario lo movio): respetarlo.
++        if (cellOfWorkspace(state, id))
++            continue;
++
++        const int   logicalRow = offset / columns;
++        const int   visualRow  = reverseRows ? rows - 1 - logicalRow : logicalRow;
++        const SCell preferred{offset % columns, visualRow};
++        if (!cellTaken(state, preferred)) {
++            state.cells[preferred] = id;
++            continue;
++        }
++
++        state.cells[nextFreeCell(state, columns, 0)] = id;
++    }
++}
++
++bool seatNew(SState& state, int64_t workspaceID, int columns, int startRow) {
++    if (workspaceID == INVALID_ID || columns <= 0)
++        return false;
++    if (cellOfWorkspace(state, workspaceID))
++        return false;
++
++    state.cells[nextFreeCell(state, columns, startRow)] = workspaceID;
++    return true;
++}
++
++std::vector<int64_t> viewIDs(const SState& state, int columns, int rows, bool reverseRows) {
++    const int            total = std::max(0, columns * rows);
++    std::vector<int64_t> ids((size_t)total, INVALID_ID);
++    for (int visualRow = 0; visualRow < rows; ++visualRow) {
++        for (int col = 0; col < columns; ++col) {
++            const int   logicalRow = reverseRows ? rows - 1 - visualRow : visualRow;
++            const int   index      = logicalRow * columns + col;
++            if (index < 0 || index >= total)
++                continue;
++            const SCell cell{state.viewCol + col, state.viewRow + visualRow};
++            const auto  found = state.cells.find(cell);
++            ids[(size_t)index] = found == state.cells.end() ? INVALID_ID : found->second;
++        }
++    }
++    return ids;
++}
++
++std::optional<SCell> cellForIndex(int index, const SState& state, int columns, int rows, bool reverseRows) {
++    if (index < 0 || columns <= 0 || rows <= 0 || index >= columns * rows)
++        return std::nullopt;
++
++    const int col        = index % columns;
++    const int logicalRow = index / columns;
++    const int visualRow  = reverseRows ? rows - 1 - logicalRow : logicalRow;
++    return SCell{state.viewCol + col, state.viewRow + visualRow};
++}
++
++std::optional<int> indexForCell(SCell cell, const SState& state, int columns, int rows, bool reverseRows) {
++    const int col       = cell.first - state.viewCol;
++    const int visualRow = cell.second - state.viewRow;
++    if (columns <= 0 || rows <= 0 || col < 0 || col >= columns || visualRow < 0 || visualRow >= rows)
++        return std::nullopt;
++
++    const int logicalRow = reverseRows ? rows - 1 - visualRow : visualRow;
++    return logicalRow * columns + col;
++}
++
++void centerOn(SState& state, int64_t workspaceID, int columns, int rows) {
++    const auto cell = cellOfWorkspace(state, workspaceID);
++    if (!cell)
++        return;
++
++    state.viewCol = cell->first - columns / 2;
++    state.viewRow = cell->second - rows / 2;
++}
++
++int64_t nextPlannedID(const SState& state, const SIdPlan& plan, const std::vector<int64_t>& existingIDs) {
++    std::set<int64_t> used;
++    for (const auto& [cell, id] : state.cells)
++        used.insert(id);
++    for (const auto id : existingIDs)
++        used.insert(id);
++
++    int64_t candidate = std::max<int64_t>(1, plan.base);
++    while (used.contains(candidate) || isReserved(candidate, plan.reserved))
++        ++candidate;
++    return candidate;
++}
++
++} // namespace HyprexpoCanvas
+diff --git c/CanvasGrid.hpp i/CanvasGrid.hpp
+new file mode 100644
+index 0000000..d53a367
+--- /dev/null
++++ i/CanvasGrid.hpp
+@@ -0,0 +1,69 @@
++#pragma once
++
++// Lienzo de workspaces: celdas (columna, fila) sobre un plano que crece en
++// cualquier direccion. Cada celda tiene un id de workspace PLANEADO: puede no
++// existir todavia en Hyprland y nace recien cuando el usuario cae en ella.
++//
++// El modulo es puro (solo std): el plugin le pasa los ids que existen y el
++// archivo de estado, y los tests lo ejercitan sin Hyprland.
++
++#include <cstdint>
++#include <map>
++#include <optional>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace HyprexpoCanvas {
++
++inline constexpr int64_t INVALID_ID = -1;
++
++using SCell = std::pair<int, int>; // (columna, fila), fila 0 = arriba
++
++struct SState {
++    std::map<SCell, int64_t> cells; // celda ocupada -> id planeado
++    int                      viewCol = 0;
++    int                      viewRow = 0;
++};
++
++// Reglas de asignacion de ids nuevos al crecer el lienzo: la banda del set del
++// monitor (base..base+slots-1) y los ids que el lienzo no debe tomar (10 es
++// leia, 11..20 los agentes, 28..36 la otra pantalla).
++struct SIdPlan {
++    int64_t              base  = 1;
++    int                  slots = 9;
++    std::vector<int64_t> reserved;
++};
++
++// Persistencia: un archivo con secciones por monitor.
++std::map<std::string, SState>          parseAll(const std::string& text);
++std::string                            serializeAll(const std::map<std::string, SState>& monitors);
++std::optional<SState>                  loadForMonitor(const std::string& monitorName);
++bool                                   saveForMonitor(const std::string& monitorName, const SState& state);
++std::string                            statePath();
++
++// Siembra la banda del monitor en su orden numpad (offset 0 abajo a la
++// izquierda cuando reverseRows). No pisa celdas: un espacio que el usuario movio
++// conserva su lugar.
++void seedSet(SState& state, int64_t base, int slots, int columns, bool reverseRows);
++
++// Celda libre para un workspace que ya existe pero no tiene asiento (los
++// espacios de agentes 11..20, o uno creado a mano con hyprctl).
++bool seatNew(SState& state, int64_t workspaceID, int columns, int startRow);
++
++// Asientos de la vista: index de layout -> id planeado (INVALID_ID si la celda
++// no tiene asiento). `reverseRows` reproduce el orden numpad del render.
++std::vector<int64_t> viewIDs(const SState& state, int columns, int rows, bool reverseRows);
++
++// index de layout <-> celda visual.
++std::optional<SCell> cellForIndex(int index, const SState& state, int columns, int rows, bool reverseRows);
++std::optional<int>   indexForCell(SCell cell, const SState& state, int columns, int rows, bool reverseRows);
++
++// Deja la vista centrada en la celda del workspace, si tiene una.
++void centerOn(SState& state, int64_t workspaceID, int columns, int rows);
++
++// Id planeado para una celda nueva que se agrego al empujar el lienzo. Salta
++// ids existentes y reservados; arranca en la banda del set y sigue creciendo.
++int64_t nextPlannedID(const SState& state, const SIdPlan& plan, const std::vector<int64_t>& existingIDs);
++
++} // namespace HyprexpoCanvas
+diff --git c/HyprexpoConfig.hpp i/HyprexpoConfig.hpp
+index 97813a3..86cde73 100644
+--- c/HyprexpoConfig.hpp
++++ i/HyprexpoConfig.hpp
+@@ -50,6 +50,11 @@ inline constexpr int         SKIP_EMPTY_DEFAULT              = 0;
+ inline constexpr int         MAX_WORKSPACE_DEFAULT           = 0;
+ inline constexpr int         SHOW_WORKSPACE_NUMBERS_DEFAULT  = 0;
+ inline constexpr int         REVERSE_ROWS_DEFAULT            = 0;
++// Lienzo: la grilla es una ventana 3x3 sobre un plano que crece en cualquier
++// direccion; empujar al borde agrega la celda y el workspace nace al caer.
++inline constexpr int         CANVAS_GRID_DEFAULT             = 0;
++inline constexpr int         CANVAS_VIEW_MIN                 = -64;
++inline constexpr int         CANVAS_VIEW_MAX                 = 64;
+ inline constexpr unsigned    WORKSPACE_NUMBER_COLOR_DEFAULT  = 0xFFFFFFFF;
+ inline constexpr int         GESTURE_DISTANCE_DEFAULT        = 200;
+ inline constexpr int         GESTURE_FINGERS_DEFAULT         = 0;
+diff --git c/Makefile i/Makefile
+index 79efb6b..33bc6f4 100644
+--- c/Makefile
++++ i/Makefile
+@@ -22,13 +22,14 @@ LINK_DEPS = pangocairo xkbcommon $(LUA_PKG_CONFIG)
+ INCLUDES = $(shell pkg-config --cflags $(PKG_CONFIG_DEPS))
+ LIBS = $(shell pkg-config --libs $(LINK_DEPS)) -lGLESv2 -lEGL
+ 
+-SRC = main.cpp Dispatchers.cpp PluginConfig.cpp IOverviewSession.cpp Overview.cpp OverviewInteraction.cpp OverviewRender.cpp OverviewCapture.cpp ScrollingOverview.cpp ScrollingInputState.cpp ExpoGesture.cpp OverviewPassElement.cpp HyprexpoLogic.cpp ScrollingOverviewLogic.cpp ScrollingMutationTransaction.cpp ScrollingLayoutAdapter.cpp ScrollingDiagnostics.cpp Overview3D.cpp
+-HEADERS = globals.hpp Dispatchers.hpp PluginConfig.hpp HyprlandConfigCompat.hpp IOverviewSession.hpp Overview.hpp OverviewInternal.hpp OverviewCapture.hpp ScrollingOverview.hpp ScrollingInputState.hpp ScrollingRequestId.hpp ExpoGesture.hpp OverviewPassElement.hpp HyprexpoConfig.hpp HyprexpoLogic.hpp ScrollingOverviewLogic.hpp ScrollingMutationTransaction.hpp ScrollingLayoutAdapter.hpp ScrollingDiagnostics.hpp Overview3D.hpp
++SRC = main.cpp Dispatchers.cpp PluginConfig.cpp IOverviewSession.cpp Overview.cpp OverviewInteraction.cpp OverviewRender.cpp OverviewCapture.cpp ScrollingOverview.cpp ScrollingInputState.cpp ExpoGesture.cpp OverviewPassElement.cpp HyprexpoLogic.cpp ScrollingOverviewLogic.cpp ScrollingMutationTransaction.cpp ScrollingLayoutAdapter.cpp ScrollingDiagnostics.cpp Overview3D.cpp CanvasGrid.cpp
++HEADERS = globals.hpp Dispatchers.hpp PluginConfig.hpp HyprlandConfigCompat.hpp IOverviewSession.hpp Overview.hpp OverviewInternal.hpp OverviewCapture.hpp ScrollingOverview.hpp ScrollingInputState.hpp ScrollingRequestId.hpp ExpoGesture.hpp OverviewPassElement.hpp HyprexpoConfig.hpp HyprexpoLogic.hpp ScrollingOverviewLogic.hpp ScrollingMutationTransaction.hpp ScrollingLayoutAdapter.hpp ScrollingDiagnostics.hpp Overview3D.hpp CanvasGrid.hpp
+ TARGET = hyprexpo.so
+ TEST_TARGET = HyprexpoLogicTests
+ SOURCE_TEST_TARGET = OverviewSourceTests
+ REGISTRY_TEST_TARGET = RegistryTeardownTests
+ INPUT_ORACLE_TARGET = ScrollingInputOracle
++CANVAS_TEST_TARGET = CanvasGridTests
+ INSTALL_USER ?= $(if $(SUDO_USER),$(SUDO_USER),$(USER))
+ INSTALL_DIR ?= /var/cache/hyprpm/$(INSTALL_USER)/hyprexpo
+ INSTALL_NAME = hyprexpo.so
+@@ -86,6 +87,13 @@ $(REGISTRY_TEST_TARGET): tests/RegistryTeardownTests.cpp
+ $(INPUT_ORACLE_TARGET): HyprexpoLogic.cpp HyprexpoLogic.hpp ScrollingOverviewLogic.cpp ScrollingOverviewLogic.hpp ScrollingInputState.cpp ScrollingInputState.hpp ScrollingRequestId.hpp tests/ScrollingInputOracle.cpp
+ 	$(CXX) -std=c++2b -Wall -Wextra -Werror HyprexpoLogic.cpp ScrollingOverviewLogic.cpp ScrollingInputState.cpp tests/ScrollingInputOracle.cpp -o $@
+ 
++# El lienzo de workspaces es C++ puro: se puede probar sin compositor.
++$(CANVAS_TEST_TARGET): CanvasGrid.cpp CanvasGrid.hpp tests/CanvasGridTests.cpp
++	$(CXX) -std=c++2b -Wall -Wextra -Werror CanvasGrid.cpp tests/CanvasGridTests.cpp -o $@
++
++canvas-test: $(CANVAS_TEST_TARGET)
++	./$(CANVAS_TEST_TARGET)
++
+ # --- Release ceremony -----------------------------------------------------
+ # 1. make check-pins          verify hyprpm pins are on the release history
+ # 2. make version vX.Y.Z+N   set + commit the VERSION file
+diff --git c/Overview.cpp i/Overview.cpp
+index 8bc3fd8..7241e65 100644
+--- c/Overview.cpp
++++ i/Overview.cpp
+@@ -1131,6 +1131,114 @@ Hyprexpo::SGridShape COverview::currentGridShape() const {
+     return gridShape;
+ }
+ 
++int64_t COverview::canvasCellIDForTile(int tileIndex) const {
++    if (!canvasMode || tileIndex < 0 || tileIndex >= (int)images.size())
++        return WORKSPACE_INVALID;
++    return images[tileIndex].workspaceID;
++}
++
++// Id planeado para una celda nueva del lienzo. La banda del monitor ya esta
++// sembrada en celdas; el primero libre crece despues del set, salteando los ids
++// que no son de este lienzo (10 = leia, 11..20 = asientos de agentes,
++// 28..36 = la otra pantalla).
++int64_t COverview::canvasPlannedID() const {
++    HyprexpoCanvas::SIdPlan plan;
++    plan.base  = gridStartID == WORKSPACE_INVALID ? 1 : gridStartID;
++    plan.slots = std::max(1, gridSlots);
++
++    plan.reserved.push_back(10);
++    for (int64_t id = 11; id <= 20; ++id)
++        plan.reserved.push_back(id);
++    if (plan.base >= 28) {
++        for (int64_t id = 1; id <= 9; ++id)
++            plan.reserved.push_back(id);
++    } else {
++        for (int64_t id = 28; id <= 36; ++id)
++            plan.reserved.push_back(id);
++    }
++
++    std::vector<int64_t> existing;
++    for (const auto& workspace : State::workspaceState()->workspacesCopy()) {
++        if (workspace)
++            existing.push_back(workspace->m_id);
++    }
++
++    return HyprexpoCanvas::nextPlannedID(canvas, plan, existing);
++}
++
++// Asientos de la vista 3x3 desde el estado del lienzo. Las celdas cuyo
++// workspace todavia no existe quedan con su id PLANEADO (no INVALID): el tile
++// se dibuja vacio y el workspace nace al caer (ensureWorkspaceForTile).
++void COverview::canvasApplyViewport() {
++    if (!canvasMode)
++        return;
++
++    // Toda celda visible del lienzo tiene id planeado: la vista siempre es un
++    // 3x3 navegable, y las celdas nuevas nacen al correr la vista.
++    for (int row = 0; row < gridShape.rows; ++row) {
++        for (int col = 0; col < gridShape.cols; ++col) {
++            const HyprexpoCanvas::SCell cell{canvas.viewCol + col, canvas.viewRow + row};
++            if (canvas.cells.find(cell) == canvas.cells.end())
++                canvas.cells[cell] = canvasPlannedID();
++        }
++    }
++
++    const auto ids = HyprexpoCanvas::viewIDs(canvas, gridShape.cols, gridShape.rows, reverseRows);
++    for (size_t i = 0; i < images.size() && i < ids.size(); ++i) {
++        auto& image           = images[i];
++        image.workspaceID     = ids[i];
++        image.pWorkspace      = nullptr;
++        // La etiqueta es por id: al correr la vista cambia el texto, asi que se
++        // tira la textura cacheada (si no queda el numero de la celda anterior).
++        image.labelTexDefault.reset();
++        image.labelTexHover.reset();
++        image.labelTexFocus.reset();
++        image.labelTexCurrent.reset();
++    }
++
++    const auto workspaces = State::workspaceState()->workspacesCopy();
++    for (auto& image : images) {
++        if (image.workspaceID == WORKSPACE_INVALID)
++            continue;
++        for (const auto& workspace : workspaces) {
++            if (workspace && workspace->m_id == image.workspaceID) {
++                image.pWorkspace = workspace;
++                break;
++            }
++        }
++    }
++
++    // El espacio en el que estas sigue siendo el mismo aunque cambie de index
++    // al correr la vista.
++    if (startedOn) {
++        const int openTile = tileForWorkspaceID((int)startedOn->m_id);
++        if (openTile >= 0)
++            openedID = openTile;
++    }
++}
++
++// Espacios que ya existen y no son parte de la banda del monitor: los del
++// asiento (11..20) o uno abierto a mano. Se apilan debajo del set del monitor.
++void COverview::canvasSeatStragglers() {
++    const auto MON = pMonitor.lock();
++    if (!MON || !canvasMode || gridShape.cols <= 0)
++        return;
++
++    const int seatRow = std::max(0, (gridSlots + gridShape.cols - 1) / gridShape.cols);
++    for (const auto& workspace : State::workspaceState()->workspacesCopy()) {
++        if (!workspace || workspace->m_isSpecialWorkspace || workspace->m_monitor != MON)
++            continue;
++        HyprexpoCanvas::seatNew(canvas, workspace->m_id, gridShape.cols, seatRow);
++    }
++}
++
++void COverview::canvasPersist() const {
++    const auto MON = pMonitor.lock();
++    if (!MON || !canvasMode)
++        return;
++    HyprexpoCanvas::saveForMonitor(MON->m_name, canvas);
++}
++
+ double COverview::currentOuterInset() const {
+     const auto MON = pMonitor.lock();
+     if (!MON)
+@@ -1258,8 +1366,34 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
+     gridStartID = methodStartID;
+     gridSlots   = std::max(1, gridShape.cols * gridShape.rows);
+ 
++    // Lienzo: la grilla es una ventana sobre un plano de celdas que crece en
++    // cualquier direccion. Cada celda guarda un id PLANEADO: puede no existir
++    // todavia en Hyprland y nace recien cuando el usuario cae en ella. El
++    // estado (asientos) persiste por monitor en ~/.local/state/hyprexpo/.
++    static auto* const* PCANVAS  = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:canvas_grid")->getDataStaticPtr();
++    static auto* const* PREVERSE = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:reverse_rows")->getDataStaticPtr();
++    canvasMode  = **PCANVAS != 0;
++    reverseRows = **PREVERSE != 0;
++
++    if (canvasMode) {
++        dynamicGrid           = false;
++        const auto MON       = pMonitor.lock();
++        const auto MONNAME   = MON ? MON->m_name : std::string{};
++        gridShape            = Hyprexpo::computeFixedGridShape(**PCOLUMNS, **PROWS);
++        images.assign((size_t)std::max(1, gridShape.cols * gridShape.rows), {});
++
++        if (auto loaded = HyprexpoCanvas::loadForMonitor(MONNAME))
++            canvas = *loaded;
++
++        HyprexpoCanvas::seedSet(canvas, gridStartID, gridSlots, gridShape.cols, reverseRows);
++        canvasSeatStragglers();
++        HyprexpoCanvas::centerOn(canvas, startedOn ? startedOn->m_id : gridStartID, gridShape.cols, gridShape.rows);
++        canvasApplyViewport();
++        canvasPersist();
++    }
++
+     const bool anchorSelector = !methodCenter || (!skipEmpty && maxWorkspace > 0 && methodStartID != startedOn->m_id);
+-    if (anchorSelector) {
++    if (anchorSelector && !canvasMode) {
+         PHLWORKSPACE PWORKSPACESTART;
+         for (const auto& workspace : State::workspaceState()->workspacesCopy()) {
+             if (workspace->m_id == methodStartID) {
+@@ -1274,7 +1408,7 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
+         pMonitor->m_activeWorkspace = PWORKSPACESTART;
+     }
+ 
+-    if (methodCenter) {
++    if (methodCenter && !canvasMode) {
+         int currentID = methodStartID;
+         int firstID   = currentID;
+ 
+@@ -1323,7 +1457,7 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
+             image.workspaceID = currentID;
+         }
+ 
+-    } else {
++    } else if (!canvasMode) {
+         int currentID         = methodStartID;
+         images[0].workspaceID = currentID;
+ 
+@@ -1344,7 +1478,7 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
+         pMonitor->m_activeWorkspace = startedOn;
+ 
+     // Keep Hyprland's monitor-aware ordering and apply the cap only to emitted IDs.
+-    if (!skipEmpty && maxWorkspace > 0) {
++    if (!canvasMode && !skipEmpty && maxWorkspace > 0) {
+         for (auto& image : images) {
+             if (image.workspaceID > maxWorkspace)
+                 image.workspaceID = WORKSPACE_INVALID;
+@@ -1423,6 +1557,16 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
+             currentid = i;
+ 
+         image.pWorkspace = PWORKSPACE;
++
++        // Celda del lienzo sin workspace todavia: el id es el PLANEADO y el
++        // workspace nace al caer. No hay nada que capturar; el render la deja
++        // transparente y el borde de foco/actual marca donde esta.
++        if (!PWORKSPACE) {
++            image.fb.reset();
++            image.box = tileBoxForIndex((int)i, pMonitor->m_size, GAP_WIDTH, 0.0, true);
++            continue;
++        }
++
+         Hyprexpo::Capture::captureWorkspacePreview({
+             .monitor              = PMONITOR,
+             .workspace            = PWORKSPACE,
+diff --git c/Overview.hpp i/Overview.hpp
+index b7d2940..18359ce 100644
+--- c/Overview.hpp
++++ i/Overview.hpp
+@@ -3,6 +3,7 @@
+ #define WLR_USE_UNSTABLE
+ 
+ #include "globals.hpp"
++#include "CanvasGrid.hpp"
+ #include "IOverviewSession.hpp"
+ #include "HyprexpoLogic.hpp"
+ #include <hyprland/src/desktop/DesktopTypes.hpp>
+@@ -66,7 +67,7 @@ class COverview final : public IOverviewSession {
+     void          closeSelectingNewWorkspace();
+     // Primer hueco libre del set de espacios de este monitor, o
+     // WORKSPACE_INVALID si los tiene todos ocupados. Ver gridStartID.
+-    WORKSPACEID   firstFreeSlotID() const;
++    WORKSPACEID   firstFreeSlotID();
+ 
+     // keyboard navigation interface
+     bool          onKbMoveFocus(const std::string& dir);
+@@ -139,6 +140,15 @@ class COverview final : public IOverviewSession {
+     bool       moveFocus(int dx, int dy);
+     int        tileForWorkspaceID(int wsid) const;
+     int        tileForVisibleIndex(int vIdx) const;
++    // Lienzo: asientos de la vista 3x3 desde el estado persistido, corrimiento
++    // al empujar el borde y asiento de los espacios que aparecen por fuera del
++    // set del monitor (agentes). Ver CanvasGrid.hpp.
++    void       canvasApplyViewport();
++    bool       canvasMoveFocus(int dx, int dy);
++    void       canvasSeatStragglers();
++    void       canvasPersist() const;
++    int64_t    canvasCellIDForTile(int tileIndex) const;
++    int64_t    canvasPlannedID() const;
+     void       beginWindowDrag();
+     bool       finishWindowDrag();
+     void       updateWindowDrag();
+@@ -155,6 +165,12 @@ class COverview final : public IOverviewSession {
+     bool       dynamicGrid = false;
+     bool       emptyTilesSelectable = false;
+     Hyprexpo::SGridShape gridShape{3, 3};
++    // Lienzo de workspaces (canvas_grid). `canvasCells` guarda el id PLANEADO
++    // de cada celda; el workspace real nace recien cuando el usuario cae en
++    // ella (ensureWorkspaceForTile). Ver CanvasGrid.hpp.
++    bool                  canvasMode  = false;
++    bool                  reverseRows = false;
++    HyprexpoCanvas::SState canvas;
+     // Ancla y tamaño del set de espacios de ESTE monitor tal como lo declara
+     // `workspace_method` ("<salida> first N" + columns x rows). Sirve para el
+     // clic en el fondo: el hueco nuevo tiene que caer dentro del set del monitor
+diff --git c/OverviewInteraction.cpp i/OverviewInteraction.cpp
+index 2e4271f..2f77475 100644
+--- c/OverviewInteraction.cpp
++++ i/OverviewInteraction.cpp
+@@ -38,14 +38,21 @@ bool COverview::selectHoveredWorkspace() {
+ // 28..36 en la externa). Se busca DENTRO del set y no "el proximo id libre de
+ // Hyprland" a proposito: el 10 es el espacio de leia y 11..20 los del asiento,
+ // IDs que este clic no tiene por que ocupar.
+-WORKSPACEID COverview::firstFreeSlotID() const {
++WORKSPACEID COverview::firstFreeSlotID() {
+     if (gridStartID == WORKSPACE_INVALID || gridSlots <= 0)
+         return WORKSPACE_INVALID;
+ 
+-    const auto workspaces = State::workspaceState()->workspacesCopy();
++    const auto   MON        = pMonitor.lock();
++    const auto   workspaces = State::workspaceState()->workspacesCopy();
++    const int64_t ACTIVE    = MON ? MON->activeWorkspaceID() : WORKSPACE_INVALID;
+     for (int offset = 0; offset < gridSlots; ++offset) {
+         const WORKSPACEID id = gridStartID + offset;
+ 
++        // El espacio en el que ya estas no es "uno nuevo": si es justo el unico
++        // hueco, cambiar ahi no haria nada y el clic quedaria en "cerrar".
++        if (id == ACTIVE)
++            continue;
++
+         // Ocupado = existe y tiene ventanas. Un espacio vacio del set tambien
+         // sirve: no se ve en la grilla dinamica, asi que para el usuario es
+         // igual de nuevo, y evita crear IDs sueltos cada vez que se hace clic.
+@@ -723,7 +730,46 @@ bool COverview::selectVisibleToken(const std::string& token) {
+     return selectVisibleIndex(visibleIndex);
+ }
+ 
++// Lienzo: un paso direccional. Dentro de la vista solo mueve el foco; pasando
++// el borde corre la vista una celda (la celda que asoma recibe un id planeado) y
++// deja el foco ahi. El workspace real nace recien al caer (kb_confirm), asi que
++// empujar de mas no crea espacios vacios en Hyprland.
++bool COverview::canvasMoveFocus(int dx, int dy) {
++    if (!canvasMode || (dx == 0 && dy == 0))
++        return false;
++
++    const int cols = std::max(1, gridShape.cols);
++    const int rows = std::max(1, gridShape.rows);
++
++    ensureKbFocusInitialized();
++    const auto cell = HyprexpoCanvas::cellForIndex(kbFocusID, canvas, cols, rows, reverseRows);
++    if (!cell)
++        return false;
++
++    const HyprexpoCanvas::SCell target{cell->first + dx, cell->second + dy};
++    if (!HyprexpoCanvas::indexForCell(target, canvas, cols, rows, reverseRows)) {
++        // Fuera de la vista: el lienzo crece hacia esa direccion.
++        canvas.viewCol += dx;
++        canvas.viewRow += dy;
++        canvasPersist();
++        canvasApplyViewport();
++        hoveredID = -1;
++        redrawAll(true);
++    }
++
++    const auto index = HyprexpoCanvas::indexForCell(target, canvas, cols, rows, reverseRows);
++    if (!index)
++        return false;
++
++    kbFocusID = *index;
++    damage();
++    return true;
++}
++
+ bool COverview::moveFocus(int dx, int dy) {
++    if (canvasMode)
++        return canvasMoveFocus(dx, dy);
++
+     ensureKbFocusInitialized();
+     if (kbFocusID == -1)
+         return false;
+diff --git c/OverviewRender.cpp i/OverviewRender.cpp
+index d9d5798..c943012 100644
+--- c/OverviewRender.cpp
++++ i/OverviewRender.cpp
+@@ -69,6 +69,16 @@ void COverview::redrawID(int id, bool forcelowres) {
+         }
+     }
+     image.pWorkspace = PWORKSPACE;
++
++    // Celda del lienzo sin workspace todavia (el id es el planeado): no hay
++    // textura que capturar. Se limpia el fb para que el render la deje
++    // transparente en vez de dibujar la captura de la celda anterior.
++    if (canvasMode && !PWORKSPACE) {
++        image.fb.reset();
++        blockOverviewRendering = false;
++        return;
++    }
++
+     Hyprexpo::Capture::captureWorkspacePreview({
+         .monitor                   = MON,
+         .workspace                 = PWORKSPACE,
+@@ -551,6 +561,10 @@ void COverview::fullRender() {
+             }
+ 
+             CRegion damage{0, 0, INT16_MAX, INT16_MAX};
++            // Celda del lienzo sin workspace todavia: no hay textura. El tile
++            // queda transparente (se ve el fondo) pero su caja vive en tileBoxes,
++            // asi el borde de foco/actual marca donde esta el cursor.
++            const bool hasTexture = images[id].fb != nullptr;
+             if (use3D) {
+                 const float radiusUV = std::clamp((float)**P3RAD, 0.0f, 0.5f);
+                 const bool  glowOn   = **PGLOWEN != 0;
+@@ -564,8 +578,9 @@ void COverview::fullRender() {
+                 const auto  h3       = Hyprexpo3D::buildTileH3(MON->m_transformedSize, proj3D, (float)texbox.x, (float)texbox.y, (float)texbox.w, (float)texbox.h, warp3D);
+                 tileH3s[id]          = h3;
+                 tileGlowVal[id]      = tileGlow;
+-                Hyprexpo3D::renderWarped(images[id].fb->getTexture(), h3, alpha, radiusUV, ROUND_PWR, **P3FLIPV != 0, tileGlow);
+-            } else {
++                if (hasTexture)
++                    Hyprexpo3D::renderWarped(images[id].fb->getTexture(), h3, alpha, radiusUV, ROUND_PWR, **P3FLIPV != 0, tileGlow);
++            } else if (hasTexture) {
+                 Render::GL::g_pHyprOpenGL->renderTextureInternal(images[id].fb->getTexture(), texbox, {.damage = &damage, .a = alpha, .round = tileRound, .roundingPower = ROUND_PWR});
+             }
+         }
+@@ -862,7 +877,7 @@ void COverview::fullRender() {
+             if (Hyprexpo::shouldShowWorkspaceLabel(labelEnabled, labelShow, (int)id == labelHoveredID, (int)id == kbFocusID, (int)id == openedID)) {
+                 std::string label;
+                 const std::string mode = showWorkspaceNumbers ? std::string{"id"} : std::string{*PLABELMODE};
+-                if (dynamicGrid && showWorkspaceNames) {
++                if ((dynamicGrid || canvasMode) && showWorkspaceNames) {
+                     label = resolveWorkspaceName(id);
+                 } else if (mode == "token") {
+                     if (tokenCounter < (int)labelTokens.size() && !labelTokens[tokenCounter].empty())
+@@ -935,7 +950,11 @@ void COverview::fullRender() {
+     if (hoveredID != -1 && hoveredID != openedID && hoveredID != kbFocusID)
+         drawBorderForID(hoveredID, std::string{*PBCOLHOV}, hoverFallback, RND_HOV);
+     drawBorderForID(openedID, std::string{*PBCOLCUR}, currentFallback, RND_CUR);
+-    if (kbFocusID != -1)
++    // El foco NO se dibuja encima del espacio actual: cuando la grilla abre con
++    // el foco en el espacio en el que estas, el borde de foco tapaba al de
++    // "actual" y no se distinguia donde estabas. Ahora actual = su color, y el
++    // foco aparece en el tile al que vas a caer cuando te moves.
++    if (kbFocusID != -1 && kbFocusID != openedID)
+         drawBorderForID(kbFocusID, std::string{*PBCOLFOC}, std::string{*PBGREFOC}, RND_FOC);
+ 
+     const auto OVERVIEWKEY = overviewMonitorKey(MON);
+diff --git c/PluginConfig.cpp i/PluginConfig.cpp
+index 182c8f8..844a5bc 100644
+--- c/PluginConfig.cpp
++++ i/PluginConfig.cpp
+@@ -63,6 +63,12 @@ void registerHyprexpoConfigValues() {
+ 
+     // Local fork keys (3D grid, glass, reverse_rows...). Stock plugin lacks them.
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:reverse_rows", "flip grid rows so the last row is on top (numpad order)", HyprexpoConfig::REVERSE_ROWS_DEFAULT));
++    // Lienzo infinito: la grilla muestra una ventana 3x3 de un plano de celdas y
++    // empujar al borde agrega la celda en esa direccion. Apagado por defecto: el
++    // comportamiento stock (grilla fija/dinamica) queda intacto.
++    addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:canvas_grid",
++                                                         "infinite workspace canvas: pushing past the grid edge adds a cell there",
++                                                         HyprexpoConfig::CANVAS_GRID_DEFAULT, Config::Values::SIntValueOptions{.min = 0, .max = 1}));
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:block_pointer_lock",
+                                                          "ignore zwp_pointer_constraints lock requests; avoids a core activate/simulateMouseMovement recursion crash (2026-10-09)",
+                                                          1, Config::Values::SIntValueOptions{.min = 0, .max = 1}));
+diff --git c/scripts/run-nested.sh i/scripts/run-nested.sh
+index bcc5c37..3e218e5 100755
+--- c/scripts/run-nested.sh
++++ i/scripts/run-nested.sh
+@@ -97,8 +97,12 @@ for ((i = 2; i <= OUTPUTS; i++)); do
+ done
+ 
+ mkdir -p "$(dirname "$CONF")" "$(dirname "$SO")"
+-echo "[run-nested] Building local plugin at $SO"
+-make -C "$REPO_ROOT" all TARGET="$SO"
++if [[ "${HYPREXPO_DEV_SKIP_BUILD:-0}" != "1" ]]; then
++  echo "[run-nested] Building local plugin at $SO"
++  make -C "$REPO_ROOT" all TARGET="$SO"
++else
++  echo "[run-nested] Using prebuilt plugin at $SO"
++fi
+ 
+ # Rotacion del output nested (0 = normal, 1 = 90, 2 = 180, 3 = 270). Con 1 y 3 el
+ # monitor queda vertical: es la forma de probar la orientacion sin girar la
+@@ -201,6 +205,8 @@ plugin {
+     hover_select_delay  = ${HYPREXPO_DEV_HOVERSELECT_DELAY:-350}
+     hover_select_park_ms = ${HYPREXPO_DEV_HOVERSELECT_PARK:-300}
+     reverse_rows    = ${HYPREXPO_DEV_REVERSE:-0}
++    # Lienzo infinito: empujar al borde agrega la celda y el espacio nace al caer.
++    canvas_grid     = ${HYPREXPO_DEV_CANVAS:-0}
+     background_transparent = ${HYPREXPO_DEV_BG_TRANSPARENT:-0}
+     tile_transparent = ${HYPREXPO_DEV_TILE_TRANSPARENT:-1}
+ 
+diff --git c/tests/CanvasGridTests.cpp i/tests/CanvasGridTests.cpp
+new file mode 100644
+index 0000000..4bbc331
+--- /dev/null
++++ i/tests/CanvasGridTests.cpp
+@@ -0,0 +1,135 @@
++// El lienzo de workspaces, reducido a C++ puro: celdas, siembra numpad, ids
++// planeados y vista 3x3. Corre sin compositor (`make canvas-test`).
++
++#include "../CanvasGrid.hpp"
++
++#include <iostream>
++#include <string>
++#include <vector>
++
++namespace {
++
++int failures = 0;
++
++void expect(bool condition, const std::string& label) {
++    if (condition)
++        return;
++    std::cerr << "FAIL " << label << '\n';
++    ++failures;
++}
++
++void testSeedKeepsNumpadOrder() {
++    HyprexpoCanvas::SState state;
++    HyprexpoCanvas::seedSet(state, 1, 9, 3, true);
++
++    expect(state.cells.size() == 9, "siembra los 9 espacios de la banda");
++    expect(state.cells.at({0, 2}) == 1, "el 1 va abajo a la izquierda (numpad)");
++    expect(state.cells.at({1, 2}) == 2, "el 2 va abajo al centro");
++    expect(state.cells.at({2, 0}) == 9, "el 9 va arriba a la derecha");
++
++    const auto ids = HyprexpoCanvas::viewIDs(state, 3, 3, true);
++    expect(ids.size() == 9, "la vista 3x3 tiene 9 asientos");
++    expect(ids[0] == 1, "index 0 (abajo a la izquierda con reverse_rows) es el 1");
++    expect(ids[8] == 9, "index 8 (arriba a la derecha) es el 9");
++}
++
++void testViewportFollowsTheView() {
++    HyprexpoCanvas::SState state;
++    HyprexpoCanvas::seedSet(state, 1, 9, 3, true);
++    state.viewRow = 3; // una fila mas abajo del set: todo vacio
++
++    const auto ids = HyprexpoCanvas::viewIDs(state, 3, 3, true);
++    for (const auto id : ids)
++        expect(id == HyprexpoCanvas::INVALID_ID, "la fila nueva del lienzo nace sin id");
++
++    const auto cell = HyprexpoCanvas::cellForIndex(0, state, 3, 3, true);
++    expect(cell.has_value() && cell->second == 5, "index 0 de la vista corrida es la fila visual 5 (numpad)");
++}
++
++void testSeatNewAppendsBelowTheSet() {
++    HyprexpoCanvas::SState state;
++    HyprexpoCanvas::seedSet(state, 1, 9, 3, true);
++
++    expect(HyprexpoCanvas::seatNew(state, 11, 3, 3), "el espacio de agente consigue asiento");
++    expect(state.cells.at({0, 3}) == 11, "los agentes se apilan debajo del set");
++    expect(!HyprexpoCanvas::seatNew(state, 11, 3, 3), "no se asienta dos veces");
++
++    // Un espacio con asiento no se mueve al volver a sembrar (el usuario lo movio).
++    state.cells.erase({0, 2});
++    state.cells[{2, 3}] = 1;
++    HyprexpoCanvas::seedSet(state, 1, 9, 3, true);
++    expect(state.cells.at({2, 3}) == 1, "la siembra respeta el lugar elegido por el usuario");
++    int seatsForOne = 0;
++    for (const auto& [cell, id] : state.cells) {
++        if (id == 1)
++            ++seatsForOne;
++    }
++    expect(seatsForOne == 1, "la siembra no duplica asientos del mismo id");
++}
++
++void testPlannedIDsSkipReservedBands() {
++    HyprexpoCanvas::SState state;
++    HyprexpoCanvas::seedSet(state, 1, 9, 3, true);
++
++    HyprexpoCanvas::SIdPlan plan;
++    plan.base     = 1;
++    plan.slots    = 9;
++    plan.reserved = {10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 28, 29, 30, 31, 32, 33, 34, 35, 36};
++
++    const auto next = HyprexpoCanvas::nextPlannedID(state, plan, {10});
++    expect(next == 21, "el primer id nuevo salta leia (10) y los agentes (11..20)");
++
++    state.cells[{0, 3}] = 21;
++    expect(HyprexpoCanvas::nextPlannedID(state, plan, {}) == 22, "el siguiente id no repite el 21 del lienzo");
++}
++
++void testCenterOnCurrentWorkspace() {
++    HyprexpoCanvas::SState state;
++    HyprexpoCanvas::seedSet(state, 1, 9, 3, true);
++    HyprexpoCanvas::centerOn(state, 5, 3, 3);
++
++    expect(state.viewCol == 0 && state.viewRow == 0, "el 5 (centro) deja la vista en 0,0");
++    const auto ids = HyprexpoCanvas::viewIDs(state, 3, 3, true);
++    expect(ids[4] == 9 || ids[4] == 5, "la vista centrada contiene el 5");
++
++    state.cells[{0, 3}] = 21;
++    HyprexpoCanvas::centerOn(state, 21, 3, 3);
++    expect(state.viewCol == -1 && state.viewRow == 2, "un espacio de la fila 3 centra la vista en su celda");
++}
++
++void testRoundTrip() {
++    HyprexpoCanvas::SState state;
++    HyprexpoCanvas::seedSet(state, 28, 9, 3, true);
++    state.cells[{0, 3}] = 11;
++    state.viewCol          = -1;
++    state.viewRow          = 2;
++
++    std::map<std::string, HyprexpoCanvas::SState> monitors;
++    monitors["DP-2"]   = state;
++    monitors["eDP-2"]  = HyprexpoCanvas::SState{};
++
++    const auto text     = HyprexpoCanvas::serializeAll(monitors);
++    const auto restored = HyprexpoCanvas::parseAll(text);
++    const auto found    = restored.find("DP-2");
++    expect(found != restored.end(), "el archivo guarda una seccion por monitor");
++    expect(found->second.cells == state.cells, "las celdas vuelven iguales");
++    expect(found->second.viewCol == -1 && found->second.viewRow == 2, "la vista vuelve igual");
++}
++
++} // namespace
++
++int main() {
++    testSeedKeepsNumpadOrder();
++    testViewportFollowsTheView();
++    testSeatNewAppendsBelowTheSet();
++    testPlannedIDsSkipReservedBands();
++    testCenterOnCurrentWorkspace();
++    testRoundTrip();
++
++    if (failures > 0) {
++        std::cerr << failures << " canvas grid assertions failed\n";
++        return 1;
++    }
++    std::cout << "canvas grid: all assertions passed\n";
++    return 0;
++}

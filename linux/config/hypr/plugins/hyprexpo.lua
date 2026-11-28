@@ -70,17 +70,20 @@ local style = {
     edge_passthrough = 2,
     gaps_in = 16,
     gaps_out = 22,
-    -- Marco SOLO para la selección: el tile actual y el que va a caer llevan
-    -- borde; el resto no, para no volver a la grilla enmarcada. Sin esto, al
-    -- navegar la grilla con el mando no se ve dónde estás ni adónde vas
-    -- (drawBorderForID sale sin dibujar con ancho 0).
-    border_width = 2,
+    -- Marco SOLO para la selección: el tile actual y el que vas a caer llevan
+    -- borde; el resto no. 3px porque con 2 el espacio actual se perdía contra
+    -- el wallpaper (18/11: "casi no logro apreciar dónde estoy").
+    border_width = 3,
     -- Esquinas rectas: la grilla se lee como pestanas de workspace, no como
     -- tarjetas redondeadas (0 = sin radio en el modo plano y en el borde).
     tile_rounding = 0,
     bg_col = theme.color("darker_background", "#0e160e"),
-    border_current = "rgba(ffffff8c)",
-    border_focus = "rgba(ffe9a9ff)",
+    -- Actual = naranja pleno (el mismo del texto del espacio actual); foco =
+    -- blanco pleno. Antes los dos eran blanco/crema translúcidos y encima el
+    -- borde de foco se dibujaba SOBRE el del actual al abrir la grilla, así que
+    -- no había forma de ver cuál era el espacio en el que estabas.
+    border_current = "rgba(ff8a00ff)",
+    border_focus = "rgba(ffffffff)",
     border_hover = "rgba(ffffff40)",
     border_default = "rgba(00000000)",
     -- UN SOLO WALLPAPER para desktop y overview: el plugin pinta su backdrop con
@@ -169,6 +172,16 @@ if hl.plugin.hyprexpo ~= nil then
     -- overview, no del modo 3D, asi que valen en los dos.
     config.reverse_rows = 1
     config.animation = "specialWorkspace"
+    -- LIENZO: la grilla es una ventana 3x3 de un plano de celdas que crece en
+    -- cualquier direccion. Con el joystick/teclado, empujar al borde agrega la
+    -- celda y el workspace nace recien al caer (kb_confirm). Los asientos se
+    -- guardan por monitor en ~/.local/state/hyprexpo/canvas.conf.
+    -- Se cablea solo si el .so cargado conoce la clave (si no, unknown-key en
+    -- hyprctl configerrors hasta reiniciar Hyprland). Apagar: canvas_grid=0 +
+    -- `hyprctl reload` (no hace falta reiniciar).
+    if hl.get_config("plugin:hyprexpo:canvas_grid") ~= nil then
+        config.canvas_grid = 1
+    end
     -- UN SOLO WALLPAPER: el overview pinta el mismo archivo canonico que el
     -- escritorio y los tiles se capturan sin wallpaper, asi que se ve una sola
     -- imagen. Ojo: NO va dentro del bloque 3D, es lo que habilita el

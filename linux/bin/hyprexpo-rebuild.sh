@@ -47,6 +47,21 @@ git -C "$SRC" apply "$HERE/../patches/hyprexpo-label-fit.patch"
 # a un espacio NUEVO del monitor. Va ultimo porque esta hecho contra el arbol que
 # dejan los otros tres.
 git -C "$SRC" apply "$HERE/../patches/hyprexpo-empty-click.patch"
+# Quinto patch, ultimo: lienzo de workspaces (canvas_grid). La grilla pasa a ser
+# una ventana 3x3 de un plano de celdas que crece en cualquier direccion;
+# empujar al borde agrega la celda y el workspace nace al caer. Va ultimo porque
+# esta hecho contra el arbol que dejan los otros cuatro.
+git -C "$SRC" apply "$HERE/../patches/hyprexpo-canvas.patch"
+
+# Guard: el lienzo tiene que estar en el build (modulo + clave + navegacion).
+# Sin esto el .so queda con la grilla vieja y `canvas_grid` da unknown-key.
+if ! grep -q "CanvasGrid.cpp" "$SRC/Makefile" \
+    || ! grep -q "plugin:hyprexpo:canvas_grid" "$SRC/PluginConfig.cpp" \
+    || ! grep -q "COverview::canvasMoveFocus" "$SRC/OverviewInteraction.cpp"; then
+    echo "error: el patch perdio el lienzo de workspaces (canvas_grid)" >&2
+    echo "       ver linux/patches/hyprexpo-canvas.patch y hyprexpo-changes.md" >&2
+    exit 1
+fi
 
 # Guard: el clic en el fondo tiene que abrir un espacio nuevo. Sin esto el clic
 # vuelve a no hacer nada (es lo que hacia antes: solo se consumia el evento).
