@@ -29,13 +29,17 @@ hl.bind(main_mod .. " + Y", function() expo_ui_toggle() end)
 if plugin ~= nil then
     -- Un paso de navegación dentro de la grilla, en RELACIÓN a la selección
     -- actual: cada tecla mueve la selección un tile, no salta a un número.
-    -- La diagonal son dos pasos seguidos (vertical y después horizontal):
-    -- la grilla es una matriz, el plugin no tiene diagonales propias.
+    -- La diagonal es UN paso del plugin ("down-right"): en el lienzo cae en la
+    -- celda diagonal de una sola vez. Si el .so cargado todavía no conoce las
+    -- diagonales, se cae al recorrido en L (vertical y después horizontal).
     local function expo_move(dx, dy)
-        if dy < 0 then plugin.kb_focus("up")
-        elseif dy > 0 then plugin.kb_focus("down") end
-        if dx < 0 then plugin.kb_focus("left")
-        elseif dx > 0 then plugin.kb_focus("right") end
+        local vertical = dy < 0 and "up" or (dy > 0 and "down" or nil)
+        local horizontal = dx < 0 and "left" or (dx > 0 and "right" or nil)
+        if vertical and horizontal then
+            if pcall(plugin.kb_focus, vertical .. "-" .. horizontal) then return end
+        end
+        if vertical then plugin.kb_focus(vertical) end
+        if horizontal then plugin.kb_focus(horizontal) end
     end
 
     -- Teclado numérico: 1 abajo-izquierda, 5 centro, 9 arriba-derecha.

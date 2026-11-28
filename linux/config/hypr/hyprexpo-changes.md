@@ -1,5 +1,50 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-11-28b — un gesto diagonal del joystick cae en la diagonal (un paso)
+
+**Motivo**: con la grilla abierta, girar el stick abajo-derecha no iba a ese
+workspace: el gesto se quedaba con un solo eje y había que hacer el recorrido en
+L (abajo y después derecha). El movimiento fino era imposible con el mando.
+
+**Causa**: `desktop_controls.grid_step` elegía el eje dominante
+(`abs(x) >= abs(y)`) y mandaba una sola `kb_focus`; el plugin, además, sólo
+aceptaba `left|right|up|down`. La diagonal nunca llegaba a existir.
+
+**Comportamiento nuevo**:
+
+- `hyprexpo:kb_focus` y `hl.plugin.hyprexpo.kb_focus` aceptan **8 direcciones**:
+  `left|right|up|down` + `up-left|up-right|down-left|down-right` (también
+  `downright`, `se`, `northwest`, …). En el lienzo la diagonal es **una sola
+  celda** (`canvasMoveFocus(dx, dy)`); en la grilla fija se resuelve como
+  vertical + horizontal, igual que antes.
+- El parser vive en `Hyprexpo::parseMoveDirection` (HyprexpoLogic) y lo usan el
+  dispatcher, la navegación y los tests.
+- `grid_step` del mando: si el eje menor es ≥ 50 % del mayor (dentro de ~18° de
+  los 45°) manda la diagonal; si no, el eje dominante. Si el `.so` cargado no
+  conoce las diagonales, reintenta con el recorrido en L, así el mando funciona
+  antes y después del reinicio.
+- `navigation.lua` (`expo_move`, teclado numérico) usa la diagonal de una sola
+  llamada con `pcall` y cae a los dos pasos si el plugin es viejo.
+
+**Implementación**: `linux/patches/hyprexpo-kb-diagonal.patch` (sexto patch,
+aplica sobre el árbol con el lienzo). `hyprexpo-rebuild.sh` lo aplica y falla si
+se pierde el parser/guards. Control: `~/Proyectos/controller-typing`
+(`desktop_controls.py`, `verify.py`).
+
+**Verificado**: `HyprexpoLogicTests` pasa con 22 asserts nuevos de las 8
+direcciones y sus alias; `.venv/bin/python verify.py` del mando imprime
+`OK: … la diagonal de la grilla cae en un paso y A confirma` (incluye el caso
+casi-horizontal, el casi-vertical y el fallback al recorrido en L); `make` del
+patch sobre el pin OK; `hyprexpo-rebuild.sh` instala el `.so`.
+
+**Aplicar**: `.so` instalado; se carga al reiniciar Hyprland. El mando ya corre
+el código nuevo (servicio reiniciado) y hace fallback mientras el `.so` viejo
+siga cargado. `hyprctl configerrors` vacío.
+
+**Revertir**: quitar el `git apply` del sexto patch en `hyprexpo-rebuild.sh` y
+volver `expo_move` a los dos pasos; el mando vuelve solo al eje dominante si se
+quita el bloque diagonal de `grid_step`.
+
 ## Cambio 2026-11-28 — lienzo infinito direccional y el espacio actual visible
 
 **Motivo**: (1) el usuario quiere que la grilla se comporte como un lienzo: con el

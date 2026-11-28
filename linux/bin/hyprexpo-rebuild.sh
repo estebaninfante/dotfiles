@@ -52,6 +52,19 @@ git -C "$SRC" apply "$HERE/../patches/hyprexpo-empty-click.patch"
 # empujar al borde agrega la celda y el workspace nace al caer. Va ultimo porque
 # esta hecho contra el arbol que dejan los otros cuatro.
 git -C "$SRC" apply "$HERE/../patches/hyprexpo-canvas.patch"
+# Sexto patch: foco en 8 direcciones (diagonales). El joystick manda "down-right"
+# y la grilla mueve en un solo paso a la celda diagonal, en vez del recorrido en
+# L (abajo y despues derecha) que obligaba a dos gestos.
+git -C "$SRC" apply "$HERE/../patches/hyprexpo-kb-diagonal.patch"
+
+# Guard: las diagonales tienen que estar en el build (parser + dispatcher).
+if ! grep -q "parseMoveDirection" "$SRC/HyprexpoLogic.cpp" \
+    || ! grep -q "parseMoveDirection" "$SRC/Dispatchers.cpp" \
+    || ! grep -q "parseMoveDirection" "$SRC/OverviewInteraction.cpp"; then
+    echo "error: el patch perdio las diagonales de kb_focus" >&2
+    echo "       ver linux/patches/hyprexpo-kb-diagonal.patch y hyprexpo-changes.md" >&2
+    exit 1
+fi
 
 # Guard: el lienzo tiene que estar en el build (modulo + clave + navegacion).
 # Sin esto el .so queda con la grilla vieja y `canvas_grid` da unknown-key.
