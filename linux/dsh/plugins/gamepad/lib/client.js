@@ -56,8 +56,11 @@ window.__ModuleLoader__.load({
       1: { key: "Escape", code: "Escape" },
       2: { key: "Backspace", code: "Backspace" },
       3: { key: "Tab", code: "Tab" },
-      4: { key: "Tab", code: "Tab", shiftKey: true },
-      5: { key: "Tab", code: "Tab" },
+      4: { action: "previousSession" },
+      5: { action: "nextSession" },
+      6: { action: "previousWorkspace" },
+      7: { action: "nextWorkspace" },
+      8: { action: "newConversation" },
       9: { action: "focusComposer" },
     };
 
@@ -279,6 +282,77 @@ window.__ModuleLoader__.load({
         held.clear();
       };
 
+      const service = (name) => {
+        try {
+          return typeof ctx.get === "function" ? ctx.get(name) : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      const currentSession = () => {
+        const sessions = service("sessions");
+        if (!sessions) return undefined;
+        try {
+          const ids = sessions.list.getSnapshot().ids || [];
+          return ids.find((id) => {
+            try {
+              return (sessions.retainInfo(id).getSnapshot().retainedBy.mainView || 0) > 0;
+            } catch {
+              return false;
+            }
+          });
+        } catch {
+          return undefined;
+        }
+      };
+      const moveSession = (delta) => {
+        const sessions = service("sessions");
+        const workspace = service("uiWorkspace");
+        if (!sessions || !workspace) return;
+        let state;
+        let archived = [];
+        try {
+          state = sessions.list.getSnapshot();
+          archived = service("workspaces")?.list.getSnapshot().archivedSessionIds || [];
+        } catch {
+          return;
+        }
+        const ids = (state.ids || []).filter((id) => !archived.includes(id));
+        if (ids.length < 2) return;
+        const current = currentSession();
+        const from = current === undefined ? -1 : ids.indexOf(current);
+        const next = ids[(from + delta + ids.length) % ids.length];
+        if (next !== undefined) workspace.openSession(next);
+      };
+      const moveWorkspace = (delta) => {
+        const workspaces = service("workspaces");
+        const ui = service("uiWorkspace");
+        if (!workspaces || !ui) return;
+        let items = [];
+        try {
+          items = workspaces.list.getSnapshot().items || [];
+        } catch {
+          return;
+        }
+        if (items.length < 2) return;
+        const current = currentSession();
+        const from = items.findIndex((item) => (item.sessionIds || []).includes(current));
+        const next = items[(from + delta + items.length) % items.length];
+        if (next) void ui.openWorkspace(next.workspaceId).catch(() => {});
+      };
+      const startConversation = () => {
+        const workspace = service("uiWorkspace");
+        if (workspace) workspace.startSession();
+      };
+      const ACTIONS = {
+        focusComposer,
+        previousSession: () => moveSession(-1),
+        nextSession: () => moveSession(1),
+        previousWorkspace: () => moveWorkspace(-1),
+        nextWorkspace: () => moveWorkspace(1),
+        newConversation: startConversation,
+      };
+
       const frame = (now) => {
         if (stopped) return;
         rafId = win.requestAnimationFrame(frame);
@@ -293,7 +367,8 @@ window.__ModuleLoader__.load({
           const record = held.get(id);
           if (!record) {
             held.set(id, { spec, lastAt: now });
-            if (spec.action === "focusComposer") focusComposer();
+            const run = spec.action && ACTIONS[spec.action];
+            if (run) run();
             else emitKey("keydown", spec, false);
           } else if (!spec.action && now - record.lastAt >= cfg.repeatMs) {
             record.lastAt = now;

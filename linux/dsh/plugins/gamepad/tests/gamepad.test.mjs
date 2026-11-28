@@ -99,7 +99,7 @@ function createHarness({ tagName = "BODY" } = {}) {
   return { window, pad, buttons, events, active, composer, listeners, frames };
 }
 
-function mount(harness, config) {
+function mount(harness, config, services = {}) {
   if (config !== undefined) harness.window.__DSH_GAMEPAD_CONFIG__ = config;
   globalThis.window = harness.window;
   globalThis.document = harness.window.document;
@@ -109,6 +109,9 @@ function mount(harness, config) {
   const ctx = {
     effect(callback) {
       harness.cleanup = callback();
+    },
+    get(name) {
+      return services[name];
     },
   };
   client.apply(ctx);
@@ -185,11 +188,11 @@ test("mantener el D-pad repite con throttle de 140 ms", () => {
   harness.cleanup();
 });
 
-test("A/B/X/Y/L1/R1 emiten sus teclas", () => {
+test("A/B/X/Y emiten sus teclas", () => {
   const harness = createHarness();
   mount(harness);
 
-  for (const index of [0, 1, 2, 3, 4, 5]) press(harness, index);
+  for (const index of [0, 1, 2, 3]) press(harness, index);
   tick(harness, 0);
 
   const keys = harness.events.map((event) => `${event.type}:${event.key}${event.shiftKey ? "+shift" : ""}`);
@@ -198,8 +201,50 @@ test("A/B/X/Y/L1/R1 emiten sus teclas", () => {
     "keydown:Escape",
     "keydown:Backspace",
     "keydown:Tab",
-    "keydown:Tab+shift",
   ]);
+  harness.cleanup();
+});
+
+test("L y R cambian de sesión con los servicios del arnés", () => {
+  const harness = createHarness();
+  const opened = [];
+  let current = "a";
+  const sessions = {
+    list: { getSnapshot: () => ({ ids: ["a", "b", "c"], byId: {} }) },
+    retainInfo: (id) => ({
+      getSnapshot: () => ({ retainedBy: { mainView: id === current ? 1 : 0 } }),
+    }),
+  };
+  const uiWorkspace = {
+    openSession(id) {
+      opened.push(id);
+      current = id;
+    },
+  };
+  const workspaces = { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } };
+  mount(harness, undefined, { sessions, uiWorkspace, workspaces });
+
+  press(harness, 5);
+  tick(harness, 0);
+  press(harness, 5, false);
+  tick(harness, 140);
+  press(harness, 4);
+  tick(harness, 200);
+
+  assert.deepEqual(opened, ["b", "a"]);
+  harness.cleanup();
+});
+
+test("Select crea una conversación nueva", () => {
+  const harness = createHarness();
+  let started = 0;
+  const uiWorkspace = { startSession: () => { started += 1; } };
+  mount(harness, undefined, { uiWorkspace });
+
+  press(harness, 8);
+  tick(harness, 0);
+
+  assert.equal(started, 1);
   harness.cleanup();
 });
 

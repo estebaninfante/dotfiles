@@ -11,17 +11,25 @@ manejadores de teclado que con un teclado físico.
 
 ## Mapeo
 
-| Mando | Tecla |
+| Mando | Qué hace |
 | --- | --- |
 | D-pad 12/13/14/15 | `ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight` |
 | A (0) | `Enter` |
 | B (1) | `Escape` |
 | X (2) | `Backspace` |
 | Y (3) | `Tab` |
-| R1 / RB (5) | `Tab` |
-| L1 / LB (4) | `Shift+Tab` |
+| **L1 / L (4)** | **sesión anterior** (conversación/agente anterior) |
+| **R1 / R (5)** | **sesión siguiente** |
+| ZL / L2 (6) | workspace anterior |
+| ZR / R2 (7) | workspace siguiente |
+| Select / − (8) | conversación nueva |
 | Start / + (9) | foco al compositor de DSH (solo fuera de un campo y sin diálogo/menú abierto) |
 | Palanca izquierda (ejes 0/1) | flechas, con deadzone 0.35 |
+
+Las acciones de sesión y workspace no mandan teclas: usan los servicios del
+cliente (`sessions`, `uiWorkspace`, `workspaces`) para abrir la sesión
+siguiente, la anterior, un workspace o una conversación nueva. La sesión actual
+se detecta por la referencia `mainView` del controlador de sesiones.
 
 Mantener pulsado repite cada 140 ms (como el auto-repeat del teclado).
 
