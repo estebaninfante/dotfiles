@@ -1,5 +1,55 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-11-28h — cruceta = ventanas del espacio, L/R = espacios, y mover ventana
+
+**Motivo**: la cruceta no hacía nada con la grilla abierta (la ventana enfocada
+"cedía" los botones del mando y el stroke se descartaba; sólo andaba el stick,
+que va por `motion()`). Y el usuario quiere, con la grilla abierta, navegar
+también entre las **ventanas** de cada espacio y poder **mover una ventana a
+otro espacio** desde el mando.
+
+**Comportamiento nuevo** (plugin + mando):
+
+- `hyprexpo:kb_win <next|prev|up|down|left|right>` / `hl.plugin.hyprexpo.kb_win`:
+  elige la ventana del espacio enfocado. Las ventanas se ordenan en lectura
+  (arriba→abajo, izquierda→derecha); la elegida se marca con un marco adentro
+  del tile (caja real de la ventana mapeada al tile, color de foco).
+- `hyprexpo:kb_movewin <dir>` / `hl.plugin.hyprexpo.kb_movewin`: mueve la ventana
+  elegida al espacio vecino en esa dirección. Usa la misma ruta que el drag con
+  mouse (`moveWindowBetweenVisibleIndices`): crea el espacio si hace falta y
+  redibuja los dos tiles. En el lienzo el vecino se calcula en celdas.
+- Al confirmar (`A`/Return) cae en el espacio y **enfoca la ventana elegida**
+  (`fullWindowFocus` después de `changeWorkspace`).
+- Mando (con la grilla abierta): cruceta = ventanas; **L/R** = espacio
+  anterior/siguiente; **ZL+cruceta** = grilla 2D; **ZR+cruceta** = mover ventana;
+  stick = espacios con diagonales; A/B = caer/cancelar. La detección de "grilla
+  abierta" es por submapa (`hyprctl submap`), así funciona aunque se abra con
+  SUPER+Y, y ya no la bloquea el `yield` del mando.
+- Teclado (submapa `hyprexpo`): `TAB` / `SHIFT+TAB` = ventana siguiente/anterior;
+  `SHIFT+flechas` = mover la ventana elegida a ese espacio.
+
+**Implementación**: `linux/patches/hyprexpo-kb-windows.patch` (noveno patch).
+`IOverviewSession` gana `onKbWindow`/`onKbMoveWindow` (la vista de scrolling
+devuelve `false`); `COverview` guarda `kbWindow` y resuelve
+`windowsInTile`/`kbWindowOnFocusedTile`; el marco de la ventana se dibuja al final
+del render (sólo en modo plano). `hyprexpo-rebuild.sh` aplica el patch y falla si
+se pierde la navegación. Mando: `desktop_controls.py` (`window_step`,
+`grid_space`, `grid_focus`, `move_window`, `grid_open`) y `desktop.py`.
+Si el `.so` cargado todavía no conoce `kb_win`, la cruceta cae a mover la grilla.
+
+**Verificado**: stack de 9 patches aplica sobre el pin, compila,
+`make OverviewSourceTests` sigue con los 10 fallos preexistentes y
+`make canvas-test` en verde; `.venv/bin/python verify.py` del mando cubre
+`kb_win next/prev`, `kb_focus` de L/R, `kb_movewin down`, `kb_focus` de ZL y el
+fallback de la cruceta; el `.so` instalado contiene `kb_win`/`kb_movewin`.
+
+**Aplicar**: reiniciar Hyprland (el `.so`). La config y el mando ya están
+cargados; hasta el reinicio la cruceta sigue moviendo la grilla (fallback).
+
+**Revertir**: quitar el `git apply` del noveno patch en `hyprexpo-rebuild.sh` y
+en `desktop.py` borrar el bloque de la grilla; los binds de `TAB`/`SHIFT+flechas`
+quedan inertes solos si el plugin no expone `kb_win`.
+
 ## Cambio 2026-11-28g — etiqueta sólo en espacios usados, arriba y fuera de la ventana
 
 **Motivo** (captura del usuario): en la grilla aparecía el número en las celdas
