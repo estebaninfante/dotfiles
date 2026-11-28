@@ -1,0 +1,203 @@
+diff --git c/Dispatchers.cpp i/Dispatchers.cpp
+index 5dafa5c..4e6e092 100644
+--- c/Dispatchers.cpp
++++ i/Dispatchers.cpp
+@@ -607,12 +607,14 @@ static SDispatchResult onKbFocusDispatcher(std::string arg) {
+     if (!OV)
+         return {};
+ 
+-    if (arg == "left" || arg == "right" || arg == "up" || arg == "down") {
+-        OV->onKbMoveFocus(arg);
+-        return {};
+-    }
++    // 8 direcciones: left|right|up|down + up-left|up-right|down-left|down-right
++    // (y "downright"/"se"). El parser vive en HyprexpoLogic, asi que el
++    // dispatcher y la navegacion aceptan exactamente lo mismo.
++    if (!Hyprexpo::parseMoveDirection(arg))
++        return {.success = false, .error = "invalid arg. expected left|right|up|down|up-left|up-right|down-left|down-right"};
+ 
+-    return {.success = false, .error = "invalid arg. expected left|right|up|down"};
++    OV->onKbMoveFocus(arg);
++    return {};
+ }
+ 
+ static SDispatchResult onKbConfirmDispatcher(std::string arg) {
+diff --git c/HyprexpoLogic.cpp i/HyprexpoLogic.cpp
+index 804c3c8..eb3c92d 100644
+--- c/HyprexpoLogic.cpp
++++ i/HyprexpoLogic.cpp
+@@ -504,6 +504,38 @@ int fallbackTokenToVisibleIndex(const std::string& token) {
+     return -1;
+ }
+ 
++std::optional<SMoveVector> parseMoveDirection(const std::string& value) {
++    std::string key;
++    for (const char raw : value) {
++        if (raw == '-' || raw == '_' || std::isspace(static_cast<unsigned char>(raw)))
++            continue;
++        key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(raw))));
++    }
++
++    if (key.empty())
++        return std::nullopt;
++
++    if (key == "left" || key == "west" || key == "w")
++        return SMoveVector{-1, 0};
++    if (key == "right" || key == "east" || key == "e")
++        return SMoveVector{1, 0};
++    if (key == "up" || key == "north" || key == "n")
++        return SMoveVector{0, -1};
++    if (key == "down" || key == "south" || key == "s")
++        return SMoveVector{0, 1};
++
++    if (key == "upleft" || key == "northwest" || key == "nw")
++        return SMoveVector{-1, -1};
++    if (key == "upright" || key == "northeast" || key == "ne")
++        return SMoveVector{1, -1};
++    if (key == "downleft" || key == "southwest" || key == "sw")
++        return SMoveVector{-1, 1};
++    if (key == "downright" || key == "southeast" || key == "se")
++        return SMoveVector{1, 1};
++
++    return std::nullopt;
++}
++
+ static int hexTo(char c) {
+     if (c >= '0' && c <= '9')
+         return c - '0';
+diff --git c/HyprexpoLogic.hpp i/HyprexpoLogic.hpp
+index 8256a84..5eb8ff6 100644
+--- c/HyprexpoLogic.hpp
++++ i/HyprexpoLogic.hpp
+@@ -206,6 +206,19 @@ std::string              decodeConfigString(const void* dataptr, bool underlying
+ std::string              fallbackTokenForVisibleIndex(int visibleIndex);
+ int                      fallbackTokenToVisibleIndex(const std::string& token);
+ 
++// Un paso de foco: 4 ejes + 4 diagonales. Acepta "down-right", "down_right",
++// "downright" y las siglas "se"/"southeast", ademas de w/e/n/s. Devuelve nullopt
++// para cualquier otra cosa (el dispatcher lo usa para validar el argumento).
++struct SMoveVector {
++    int dx = 0;
++    int dy = 0;
++
++    bool diagonal() const {
++        return dx != 0 && dy != 0;
++    }
++};
++std::optional<SMoveVector> parseMoveDirection(const std::string& value);
++
+ bool                     parseHexRGBA8(const std::string& value, SColorRGBA& out);
+ bool                     parseSolidColorSpec(const std::string& value, SColorRGBA& out);
+ SGradientSpec            parseGradientSpec(const std::string& value);
+diff --git c/OverviewInteraction.cpp i/OverviewInteraction.cpp
+index 2f77475..2b23a0c 100644
+--- c/OverviewInteraction.cpp
++++ i/OverviewInteraction.cpp
+@@ -847,30 +847,48 @@ bool COverview::onKbMoveFocus(const std::string& dir) {
+     if (closing)
+         return false;
+ 
+-    int                   dx = 0;
+-    int                   dy = 0;
+-    Hyprexpo::EDirection direction;
+-    if (dir == "left") {
+-        dx        = -1;
+-        direction = Hyprexpo::EDirection::Left;
+-    } else if (dir == "right") {
+-        dx        = 1;
+-        direction = Hyprexpo::EDirection::Right;
+-    } else if (dir == "up") {
+-        dy        = -1;
+-        direction = Hyprexpo::EDirection::Up;
+-    } else if (dir == "down") {
+-        dy        = 1;
+-        direction = Hyprexpo::EDirection::Down;
+-    } else
++    // 8 direcciones: las diagonales ("down-right") son UN paso que mueve x e y
++    // a la vez. En el lienzo es una sola celda en diagonal; en la grilla fija se
++    // resuelve como vertical + horizontal, que es lo que hacia expo_move.
++    const auto move = Hyprexpo::parseMoveDirection(dir);
++    if (!move)
+         return false;
+ 
+-    if (moveFocus(dx, dy)) {
++    const auto directionOf = [](int dx, int dy) {
++        if (dx < 0)
++            return Hyprexpo::EDirection::Left;
++        if (dx > 0)
++            return Hyprexpo::EDirection::Right;
++        if (dy < 0)
++            return Hyprexpo::EDirection::Up;
++        return Hyprexpo::EDirection::Down;
++    };
++
++    if (canvasMode) {
++        if (moveFocus(move->dx, move->dy)) {
++            damage();
++            return true;
++        }
++        return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, move->dy));
++    }
++
++    if (move->diagonal()) {
++        const bool movedVertical   = moveFocus(0, move->dy);
++        const bool movedHorizontal = moveFocus(move->dx, 0);
++        if (movedVertical || movedHorizontal) {
++            damage();
++            return true;
++        }
++        return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, 0)) ||
++               moveOverviewFocusAcrossMonitors(this, directionOf(0, move->dy));
++    }
++
++    if (moveFocus(move->dx, move->dy)) {
+         damage();
+         return true;
+     }
+ 
+-    return moveOverviewFocusAcrossMonitors(this, direction);
++    return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, move->dy));
+ }
+ 
+ bool COverview::onKbConfirm() {
+diff --git c/tests/HyprexpoLogicTests.cpp i/tests/HyprexpoLogicTests.cpp
+index 6e8854b..b117107 100644
+--- c/tests/HyprexpoLogicTests.cpp
++++ i/tests/HyprexpoLogicTests.cpp
+@@ -1179,6 +1179,36 @@ int main() {
+         expect(SUBSTRING.command == "install", "non-qualifier command is unchanged");
+     }
+ 
++    // --- 8 direcciones de foco (diagonales para el joystick) ---
++    {
++        const auto RIGHT = Hyprexpo::parseMoveDirection("right");
++        expect(RIGHT && RIGHT->dx == 1 && RIGHT->dy == 0, "right mueve solo en x");
++        expect(RIGHT && !RIGHT->diagonal(), "right no es diagonal");
++
++        const auto UP = Hyprexpo::parseMoveDirection("up");
++        expect(UP && UP->dx == 0 && UP->dy == -1, "up mueve solo en y (arriba = -1)");
++
++        for (const auto& name : {"down-right", "down_right", "downright", "se", "southeast", "DOWN-RIGHT"}) {
++            const auto DIAG = Hyprexpo::parseMoveDirection(name);
++            expect(DIAG && DIAG->dx == 1 && DIAG->dy == 1, std::string{"down-right en todas sus formas: "} + name);
++            expect(DIAG && DIAG->diagonal(), std::string{"down-right se marca diagonal: "} + name);
++        }
++
++        const auto UPLEFT = Hyprexpo::parseMoveDirection("up-left");
++        expect(UPLEFT && UPLEFT->dx == -1 && UPLEFT->dy == -1, "up-left es la otra diagonal de arriba");
++        const auto DOWNLEFT = Hyprexpo::parseMoveDirection("downleft");
++        expect(DOWNLEFT && DOWNLEFT->dx == -1 && DOWNLEFT->dy == 1, "downleft va abajo a la izquierda");
++        const auto UPRIGHT = Hyprexpo::parseMoveDirection("ne");
++        expect(UPRIGHT && UPRIGHT->dx == 1 && UPRIGHT->dy == -1, "ne va arriba a la derecha");
++
++        for (const auto& name : {"", "  ", "diagonal", "up+right", "leftright", "5"})
++            expect(!Hyprexpo::parseMoveDirection(name), std::string{"direccion invalida rechazada: "} + std::string{name});
++
++        // El dispatcher valida con el mismo parser: lo que no parsea, no mueve.
++        const auto PADDED = Hyprexpo::parseMoveDirection("  down-left  ");
++        expect(PADDED && PADDED->dx == -1 && PADDED->dy == 1, "espacios alrededor no rompen la direccion");
++    }
++
+     if (failures != 0)
+         return 1;
+ 
