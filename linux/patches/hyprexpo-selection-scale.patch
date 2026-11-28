@@ -129,9 +129,9 @@ index c943012..c2992ac 100644
 +    bool moving = false;
 +    for (size_t i = 0; i < tileScales.size(); ++i) {
 +        float target = 1.0f;
-+        if ((int)i == kbFocusID && (int)i != openedID)
++        if ((int)i == openedID || (int)i == kbFocusID)
 +            target = focusTarget;
-+        else if ((int)i == hoveredID && (int)i != openedID)
++        else if ((int)i == hoveredID)
 +            target = hoverTarget;
 +
 +        tileScales[i] = Hyprexpo::approachScale(tileScales[i], target, dt);
@@ -180,8 +180,8 @@ index c943012..c2992ac 100644
 +            // Seleccion/hover animados: el tile crece un poco hacia su objetivo
 +            // (plugin:hyprexpo:focus_scale / :hover_scale). Se dibuja la escala
 +            // suavizada de este frame, no el objetivo seco, asi la seleccion
-+            // "respira" en vez de saltar. El espacio actual no crece: ya tiene su
-+            // outline naranja.
++            // "respira" en vez de saltar. El espacio actual tambien crece: sin
++            // outline, el zoom es lo que marca donde estas.
 +            const double tileScale = (int)id < (int)tileScales.size() ? std::max(1.0, (double)tileScales[id]) : 1.0;
 +            if (tileScale > 1.0) {
                  const double cx = texbox.x + texbox.w * 0.5;

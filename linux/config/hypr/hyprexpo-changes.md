@@ -1,5 +1,30 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-11-28f — un solo outline y zoom también para el espacio actual
+
+**Motivo**: los marcos de 3 px del espacio actual y del seleccionado eran del
+mismo naranja, así que en tiles vecinos se cruzaban y el del espacio anterior
+quedaba pegado al mover la selección (reporte del usuario con captura). Y al
+quitarle el marco al actual, ese tile quedaba sin ninguna señal: "el zoom no
+está aplicando para el workspace en el que estoy, se ve raro".
+
+**Comportamiento nuevo**:
+
+- Un solo marco: `border_color_current` y `border_color_hover` en transparente,
+  `border_color_focus` naranja y `border_width` 2. El marco es sólo del tile al
+  que vas a caer.
+- El espacio actual (y el seleccionado) crecen a `focus_scale` (1.06): con el
+  marco del actual apagado, el zoom es lo que marca dónde estás. El hover crece
+  `hover_scale` (1.02). No se sube más porque con `gaps_in` de 16 px el tile
+  invade al vecino y los bordes vuelven a cruzarse.
+- `updateTileScales()` (patch `hyprexpo-selection-scale.patch`) ahora incluye
+  `openedID`: antes lo excluía explícitamente (`!= openedID`) porque "ya tenía su
+  outline".
+
+**Verificado**: `hyprctl getoption` con los valores aplicados (border_width 2,
+current/hover transparentes, focus_scale 1.06) y `configerrors` vacío;
+`hyprexpo-rebuild.sh` recompiló e instaló el .so (aplica al reiniciar Hyprland).
+
 ## Cambio 2026-11-28d — PrintScreen en la grilla captura la grilla y abre el overlay
 
 **Motivo**: con la grilla abierta, PrintScreen estaba atado a `shot full`: una
