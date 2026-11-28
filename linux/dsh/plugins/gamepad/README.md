@@ -22,14 +22,19 @@ manejadores de teclado que con un teclado físico.
 | **R1 / R (5)** | **sesión siguiente** |
 | ZL / L2 (6) | workspace anterior |
 | ZR / R2 (7) | workspace siguiente |
-| Select / − (8) | conversación nueva |
+| Select / − (8) | **sin mapeo**: lo usa el motor para el dictado |
 | Start / + (9) | foco al compositor de DSH (solo fuera de un campo y sin diálogo/menú abierto) |
-| Palanca izquierda (ejes 0/1) | flechas, con deadzone 0.35 |
+| L3 (10) | conversación nueva |
+| Palanca izquierda | sin mapeo por defecto (`sticks: true` la vuelve a poner como flechas) |
 
 Las acciones de sesión y workspace no mandan teclas: usan los servicios del
 cliente (`sessions`, `uiWorkspace`, `workspaces`) para abrir la sesión
 siguiente, la anterior, un workspace o una conversación nueva. La sesión actual
 se detecta por la referencia `mainView` del controlador de sesiones.
+
+Dentro de la ventana del arnés, el motor de Controller Typing **cede los
+botones** (regla «Arnés DSH» con `yield`) para que no haya doble acción: deja
+pasar solo **− (dictado)** y sigue moviendo el puntero con la palanca.
 
 Mantener pulsado repite cada 140 ms (como el auto-repeat del teclado).
 

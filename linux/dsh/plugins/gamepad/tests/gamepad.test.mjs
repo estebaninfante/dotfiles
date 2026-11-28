@@ -235,13 +235,13 @@ test("L y R cambian de sesión con los servicios del arnés", () => {
   harness.cleanup();
 });
 
-test("Select crea una conversación nueva", () => {
+test("L3 crea una conversación nueva", () => {
   const harness = createHarness();
   let started = 0;
   const uiWorkspace = { startSession: () => { started += 1; } };
   mount(harness, undefined, { uiWorkspace });
 
-  press(harness, 8);
+  press(harness, 10);
   tick(harness, 0);
 
   assert.equal(started, 1);
@@ -295,7 +295,7 @@ test("la palanca respeta la deadzone y solo responde pasado 0.35", () => {
 
 test("la configuración del navegador ajusta deadzone y apaga botones", () => {
   const harness = createHarness();
-  mount(harness, { deadzone: 0.6, dpad: { 12: null } });
+  mount(harness, { deadzone: 0.6, dpad: { 12: null }, sticks: true });
 
   harness.pad.axes = [0, -0.5, 0, 0];
   tick(harness, 0);
