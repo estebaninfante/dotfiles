@@ -307,6 +307,36 @@ window.__ModuleLoader__.load({
           return undefined;
         }
       };
+      const statusOf = (id) => {
+        try {
+          const snapshot = service("uiSession")?.sessionStatus?.getSnapshot?.();
+          return snapshot && typeof snapshot.get === "function" ? snapshot.get(id) : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      /**
+       * Orden de recorrido: 1) esperan respuesta, 2) terminaron sin abrir
+       * (puntito verde), 3) trabajando ahora (las que llevan más tiempo
+       * primero), 4) el resto por cierre más reciente.
+       */
+      const sessionQueue = (state, archived) => {
+        return (state.ids || [])
+          .map((id) => {
+            const summary = (state.byId && state.byId[id]) || {};
+            if (archived.includes(id) || summary.blank || summary.origin === "subagent") return undefined;
+            const status = statusOf(id) || {};
+            const group = status.pendingInteraction !== undefined ? 0
+              : status.completionUnread === true ? 1
+                : (status.running === true || summary.running === true) ? 2
+                  : 3;
+            return { id, group, updatedAt: summary.updatedAt || 0 };
+          })
+          .filter(Boolean)
+          .sort((left, right) => left.group - right.group
+            || (left.group === 2 ? left.updatedAt - right.updatedAt : right.updatedAt - left.updatedAt))
+          .map((entry) => entry.id);
+      };
       const moveSession = (delta) => {
         const sessions = service("sessions");
         const workspace = service("uiWorkspace");
@@ -319,7 +349,7 @@ window.__ModuleLoader__.load({
         } catch {
           return;
         }
-        const ids = (state.ids || []).filter((id) => !archived.includes(id));
+        const ids = sessionQueue(state, archived);
         if (ids.length < 2) return;
         const current = currentSession();
         const from = current === undefined ? -1 : ids.indexOf(current);

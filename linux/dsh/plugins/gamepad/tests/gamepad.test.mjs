@@ -219,6 +219,49 @@ test("L3 manda Tab y R3 manda Enter", () => {
   harness.cleanup();
 });
 
+test("el orden prioriza preguntas, terminadas sin abrir, trabajando y cierre", () => {
+  const harness = createHarness();
+  const opened = [];
+  let current = "idle-old";
+  const byId = {
+    q: { updatedAt: 500 },
+    done: { updatedAt: 600 },
+    "work-old": { updatedAt: 100, running: true },
+    "work-new": { updatedAt: 200, running: true },
+    "idle-old": { updatedAt: 300 },
+    "idle-new": { updatedAt: 400 },
+  };
+  const status = new Map([
+    ["q", { pendingInteraction: { kind: "question" } }],
+    ["done", { completionUnread: true }],
+    ["work-old", { running: true }],
+    ["work-new", { running: true }],
+  ]);
+  const sessions = {
+    list: { getSnapshot: () => ({ ids: ["q", "done", "work-old", "work-new", "idle-old", "idle-new"], byId }) },
+    retainInfo: (id) => ({ getSnapshot: () => ({ retainedBy: { mainView: id === current ? 1 : 0 } }) }),
+  };
+  const uiWorkspace = {
+    openSession(id) {
+      opened.push(id);
+      current = id;
+    },
+  };
+  const workspaces = { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } };
+  const uiSession = { sessionStatus: { getSnapshot: () => status } };
+  mount(harness, undefined, { sessions, uiWorkspace, workspaces, uiSession });
+
+  press(harness, 5);
+  tick(harness, 0);
+  press(harness, 5, false);
+  tick(harness, 100);
+  press(harness, 5);
+  tick(harness, 200);
+
+  assert.deepEqual(opened, ["q", "done"]);
+  harness.cleanup();
+});
+
 test("L y R cambian de sesión con los servicios del arnés", () => {
   const harness = createHarness();
   const opened = [];

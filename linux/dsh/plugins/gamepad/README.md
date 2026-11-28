@@ -30,9 +30,20 @@ manejadores de teclado que con un teclado físico.
 | Palanca izquierda | sin mapeo por defecto (`sticks: true` la vuelve a poner como flechas) |
 
 Las acciones de sesión y workspace no mandan teclas: usan los servicios del
-cliente (`sessions`, `uiWorkspace`, `workspaces`) para abrir la sesión
-siguiente, la anterior, un workspace o una conversación nueva. La sesión actual
-se detecta por la referencia `mainView` del controlador de sesiones.
+cliente (`sessions`, `uiSession`, `uiWorkspace`, `workspaces`) para abrir la
+sesión siguiente, la anterior, un workspace o una conversación nueva. La sesión
+actual se detecta por la referencia `mainView` del controlador de sesiones.
+
+Al cambiar de sesión (L/R) se recorre esta cola:
+
+1. las que esperan una respuesta (pregunta o aprobación),
+2. las que terminaron y todavía no abriste (el punto verde),
+3. las que están trabajando, primero las que llevan más tiempo,
+4. el resto por cierre más reciente.
+
+Las archivadas, las vacías y las de subagentes quedan fuera. El estado de cada
+sesión sale de `uiSession.sessionStatus`: `pendingInteraction`,
+`completionUnread` y `running`.
 
 Dentro de la ventana del arnés, el motor de Controller Typing **cede los
 botones** (regla «Arnés DSH» con `yield`) para que no haya doble acción: deja
