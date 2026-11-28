@@ -108,12 +108,12 @@ local style = {
     threed_fisheye_pow = 2,
     glass_glow_enable = 0,
     glass_glow = 0.7,
-    -- Selección: sin marco en el espacio actual, la señal principal pasa a ser
-    -- el TAMAÑO. El tile al que vas a caer crece 14% con una animación corta;
-    -- el que tiene el puntero crece apenas 3%. Vale igual en plano y en 3D (no
-    -- es una clave del bloque 3D).
-    hover_scale = 1.03,
-    focus_scale = 1.14,
+    -- Selección: sin marco en el espacio actual, la señal es el outline fino
+    -- (2 px) + este crecimiento corto. Se queda en 6% a propósito: con gaps_in
+    -- de 16 px, crecer más hace que el tile invada al vecino y los bordes
+    -- vuelvan a cruzarse, que es justo lo que se sacó.
+    hover_scale = 1.02,
+    focus_scale = 1.06,
     slide_enable = 0,
     slide_amount = 0.16,
 }
