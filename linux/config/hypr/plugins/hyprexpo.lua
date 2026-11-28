@@ -78,12 +78,14 @@ local style = {
     -- tarjetas redondeadas (0 = sin radio en el modo plano y en el borde).
     tile_rounding = 0,
     bg_col = theme.color("darker_background", "#0e160e"),
-    -- Actual = naranja pleno (el mismo del texto del espacio actual); foco =
-    -- blanco pleno. Antes los dos eran blanco/crema translúcidos y encima el
-    -- borde de foco se dibujaba SOBRE el del actual al abrir la grilla, así que
-    -- no había forma de ver cuál era el espacio en el que estabas.
+    -- UN SOLO color de outline: naranja pleno para el espacio actual y para el
+    -- que vas a caer. Con dos colores (blanco/crema) el blanco no se notaba
+    -- contra el wallpaper y encima el borde de foco tapaba al del actual al
+    -- abrir la grilla, así que no se veía adónde ibas. El color no distingue
+    -- "dónde estoy" de "dónde voy": lo que marca el destino es que el outline
+    -- se mueve con la navegación.
     border_current = "rgba(ff8a00ff)",
-    border_focus = "rgba(ffffffff)",
+    border_focus = "rgba(ff8a00ff)",
     border_hover = "rgba(ffffff40)",
     border_default = "rgba(00000000)",
     -- UN SOLO WALLPAPER para desktop y overview: el plugin pinta su backdrop con

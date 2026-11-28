@@ -26,11 +26,14 @@ espacio en el que está ("casi no logro apreciar el workspace en el que estoy").
      y sus bordes de actual/foco se dibujan igual.
    - Modelo puro + tests sin compositor: `CanvasGrid.{hpp,cpp}`,
      `tests/CanvasGridTests.cpp`, `make canvas-test`.
-2. **Espacio actual visible**: `border_width = 3`, actual = `rgba(ff8a00ff)`
-   (naranja pleno, el mismo del label) y foco = `rgba(ffffffff)`. Además el borde
-   de foco **ya no se dibuja encima del actual** cuando la grilla abre con el foco
-   en el espacio en el que estás (antes el blanco tapaba el naranja y no se
-   distinguía dónde estabas).
+2. **Un solo outline naranja**: `border_width = 3` y el mismo naranja pleno
+   (`rgba(ff8a00ff)`) para el espacio actual y para el que vas a caer. Antes
+   actual y foco eran blanco/crema translúcidos: el blanco no se notaba contra
+   el wallpaper y, al abrir la grilla con el foco en el espacio actual, el borde
+   de foco se dibujaba encima del de actual y sólo quedaba UN outline que no
+   decía nada. Ahora el color no distingue "dónde estoy" de "dónde voy": lo que
+   marca el destino es que el outline se mueve con la navegación (y el código ya
+   no dibuja el foco encima del actual, así que no hay doble trazo).
 
 **Implementación**: `linux/patches/hyprexpo-canvas.patch` (quinto y último patch:
 se aplica sobre el árbol que dejan los otros cuatro). Toca `CanvasGrid.*` (nuevo),
