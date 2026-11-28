@@ -1,5 +1,58 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-11-28 — lienzo infinito direccional y el espacio actual visible
+
+**Motivo**: (1) el usuario quiere que la grilla se comporte como un lienzo: con el
+joystick/teclado, moverse hacia un lugar donde no hay workspace tiene que crear el
+espacio en esa dirección, no rebotar ni dar la vuelta; (2) no distingue cuál es el
+espacio en el que está ("casi no logro apreciar el workspace en el que estoy").
+
+**Comportamiento nuevo** (dos cosas separadas):
+
+1. **Lienzo** (`plugin:hyprexpo:canvas_grid`, default `0` = apagado). Con `1` la
+   grilla es una ventana 3x3 sobre un plano de celdas:
+   - empujar fuera de la vista **corre la vista una celda** y le da un id planeado
+     a la celda que asoma (no se crea nada en Hyprland todavía);
+   - el workspace **nace recién al caer** (confirmar / seleccionar el tile):
+     `ensureWorkspaceForTile` crea el id planeado y te cambia al espacio;
+   - cancelar deja la celda vacía en el lienzo, sin espacios basura;
+   - los asientos por monitor persisten en `~/.local/state/hyprexpo/canvas.conf`
+     (`monitor / view / cell`), así un espacio reordenado no vuelve a su lugar;
+   - siembra numpad desde `workspace_method "… first N"` (1..9 / 28..36) y apila
+     los espacios fuera de la banda (agentes 11..20) debajo del set;
+   - ids nuevos: primero libre que no sea 10 (leia), 11..20 (agentes) ni la banda
+     de la otra pantalla (28..36) → 21, 22, … 37, …
+   - el render deja las celdas sin workspace **transparentes** (se ve el wallpaper)
+     y sus bordes de actual/foco se dibujan igual.
+   - Modelo puro + tests sin compositor: `CanvasGrid.{hpp,cpp}`,
+     `tests/CanvasGridTests.cpp`, `make canvas-test`.
+2. **Espacio actual visible**: `border_width = 3`, actual = `rgba(ff8a00ff)`
+   (naranja pleno, el mismo del label) y foco = `rgba(ffffffff)`. Además el borde
+   de foco **ya no se dibuja encima del actual** cuando la grilla abre con el foco
+   en el espacio en el que estás (antes el blanco tapaba el naranja y no se
+   distinguía dónde estabas).
+
+**Implementación**: `linux/patches/hyprexpo-canvas.patch` (quinto y último patch:
+se aplica sobre el árbol que dejan los otros cuatro). Toca `CanvasGrid.*` (nuevo),
+`Overview.{hpp,cpp}` (siembra + vista + `canvasMoveFocus`), `OverviewInteraction.cpp`
+(navegación), `OverviewRender.cpp` (tiles sin textura + borde de foco), `PluginConfig`,
+`HyprexpoConfig`, `Makefile`, `scripts/run-nested.sh` (knob `HYPREXPO_DEV_CANVAS`).
+`hyprexpo-rebuild.sh` lo aplica y falla si el patch pierde el lienzo.
+
+**Aplicar**: `~/dotfiles/linux/bin/hyprexpo-rebuild.sh` (pide sudo) + **logout/login**
+(el `.so` sólo se carga al arrancar Hyprland). `plugins/hyprexpo.lua` cablea
+`canvas_grid = 1` sólo si la clave existe. Apagar el lienzo sin reiniciar:
+`canvas_grid = 0` + `hyprctl reload`.
+
+**Estado**: build del patch sobre el pin OK (`make`), tests del modelo 9/9 OK
+(`make canvas-test`). **Sin verificación visual todavía**: el compositor anidado no
+arranca dentro del Agent Seat (`CBackend::create() failed!`, el asiento no tiene
+GPU) y la sesión viva no se toca para probar UI. Probar después del login.
+
+**Revertir**: `canvas_grid = 0` + `hyprctl reload`; los bordes, volver a
+`border_width = 2`, `border_current = rgba(ffffff8c)`, `border_focus = rgba(ffe9a9ff)`.
+Para sacar el código, quitar el `git apply` del quinto patch en `hyprexpo-rebuild.sh`.
+
 ## Cambio 2026-11-23 — la etiqueta de la grilla ya no se corta (se mide con pango)
 
 **Motivo**: en la grilla, la etiqueta del tile del asiento (la tarea del agente,
