@@ -108,7 +108,7 @@ index c943012..c2992ac 100644
  
 +// Escala animada de los tiles. El seleccionado (joystick/teclado) crece hacia
 +// `focus_scale` y el que tiene el puntero hacia `hover_scale`; el espacio actual
-+// no crece (ya tiene su outline). Aproximacion exponencial con tau ~85 ms: el
++// tambien crece (sin outline, el zoom es lo que dice donde estas). Aproximacion exponencial con tau ~85 ms: el
 +// tile "respira" en vez de saltar. Si algo quedo en movimiento pide otro frame,
 +// asi la animacion corre aunque el mouse no se mueva.
 +void COverview::updateTileScales() {
