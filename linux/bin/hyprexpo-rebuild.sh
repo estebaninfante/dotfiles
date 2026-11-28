@@ -60,6 +60,19 @@ git -C "$SRC" apply "$HERE/../patches/hyprexpo-kb-diagonal.patch"
 # crece con una animacion corta y el que tiene el puntero crece apenas; asi la
 # seleccion se lee aunque el outline solo no alcance.
 git -C "$SRC" apply "$HERE/../patches/hyprexpo-selection-scale.patch"
+# Octavo patch: etiqueta arriba del tile (en el hueco, no sobre la ventana), sólo
+# en espacios con ventanas, y outline fino en las celdas vacías ("acá podés caer").
+git -C "$SRC" apply "$HERE/../patches/hyprexpo-label-above.patch"
+
+# Guard: la etiqueta tiene que quedar arriba y no mostrarse en vacíos.
+if ! grep -q "plugin:hyprexpo:label_above" "$SRC/PluginConfig.cpp" \
+    || ! grep -q "plugin:hyprexpo:label_skip_empty" "$SRC/PluginConfig.cpp" \
+    || ! grep -q "tileHasWindows" "$SRC/OverviewRender.cpp" \
+    || ! grep -q "plugin:hyprexpo:border_color_empty" "$SRC/OverviewRender.cpp"; then
+    echo "error: el patch perdio la etiqueta arriba / outline de vacios" >&2
+    echo "       ver linux/patches/hyprexpo-label-above.patch y hyprexpo-changes.md" >&2
+    exit 1
+fi
 
 # Guard: la escala animada tiene que estar en el build (clave + update).
 if ! grep -q "plugin:hyprexpo:focus_scale" "$SRC/PluginConfig.cpp" \

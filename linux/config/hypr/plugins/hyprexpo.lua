@@ -68,8 +68,11 @@ local style = {
     hover_select_enable = 1,
     hover_select_delay = 350,
     edge_passthrough = 2,
-    gaps_in = 16,
-    gaps_out = 22,
+    -- Huecos pensados para la etiqueta de arriba: con 40 de margen externo la
+    -- fila de arriba usa la franja que deja la barra, y con 22 entre filas la
+    -- pestaña entra en la unión sin tapar la miniatura de al lado.
+    gaps_in = 22,
+    gaps_out = 40,
     -- UN SOLO marco: el del tile al que vas a caer. Antes el espacio actual y
     -- el seleccionado llevaban los dos el mismo naranja de 3 px, así que dos
     -- tiles vecinos se cruzaban en el borde y el marco del anterior quedaba
@@ -159,7 +162,7 @@ if hl.plugin.hyprexpo ~= nil then
         label_offset_x = 10,
         label_offset_y = 10,
         label_font_size = 13,
-        label_padding = 8,
+        label_padding = 4,
         label_bg_enable = 1,
         label_bg_color = 0xCC0D0F13,
         label_bg_rounding = 9,
@@ -229,6 +232,16 @@ if hl.plugin.hyprexpo ~= nil then
     config.hover_scale = style.hover_scale
     if hl.get_config("plugin:hyprexpo:focus_scale") ~= nil then
         config.focus_scale = style.focus_scale
+    end
+    -- Etiqueta ARRIBA del tile (en el hueco, no encima de la ventana) y sólo
+    -- para espacios con ventanas: las celdas vacías del lienzo no muestran
+    -- número ni nombre, sólo su outline fino gris ("acá podés caer").
+    if hl.get_config("plugin:hyprexpo:label_above") ~= nil then
+        config.label_above = 1
+        config.label_above_gap = 6
+        config.label_skip_empty = 1
+        config.border_color_empty = "rgba(c8c8c840)"
+        config.border_width_empty = 1
     end
     if hl.get_config("plugin:hyprexpo:keep_layers") ~= nil then
         config.keep_layers = 1

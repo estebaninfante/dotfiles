@@ -1,5 +1,45 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-11-28g — etiqueta sólo en espacios usados, arriba y fuera de la ventana
+
+**Motivo** (captura del usuario): en la grilla aparecía el número en las celdas
+vacías del lienzo (1, 2, 3, 4, 6, 8, 9 sin nada adentro) y, en el espacio actual,
+la píldora se montaba encima de la ventana. Pidió que la etiqueta esté "en la
+parte, el hueco de arriba que sobra del espacio", que sólo se vea cuando hay una
+aplicación, y un "outline gris delgado" en los espacios vacíos para entender que
+se puede caer ahí.
+
+**Comportamiento nuevo** (tres claves nuevas, apagadas por defecto):
+
+| Clave | Qué |
+| --- | --- |
+| `plugin:hyprexpo:label_skip_empty` | `1` = sin ventanas no hay etiqueta (ni número ni nombre). |
+| `plugin:hyprexpo:label_above` + `:label_above_gap` | `1` = la etiqueta cuelga del borde **superior** del tile, en el hueco, alineada según `label_position`; `gap` px de separación. Se limita a 2 px del borde de pantalla, así la fila de arriba apoya la pestaña en la franja que deja la barra. |
+| `plugin:hyprexpo:border_color_empty` + `:border_width_empty` | outline fino sólo en las celdas **sin ventanas** (las que se pueden poblar); no toca las ocupadas ni actual/hover/foco. |
+
+En la config: `label_above = 1`, `label_above_gap = 6`, `label_skip_empty = 1`,
+`border_color_empty = rgba(c8c8c840)`, `border_width_empty = 1`.
+Para que la píldora entre en el hueco sin invadir la miniatura de al lado:
+`gaps_in = 22`, `gaps_out = 40` (la fila de arriba usa la franja de la barra) y
+`label_padding = 4` (alto de píldora ~23 px).
+
+**Implementación**: `linux/patches/hyprexpo-label-above.patch` (octavo patch,
+aplica sobre el árbol con lienzo + diagonales + escala). `placeBox` acepta
+`bottom-center` y clampa arriba de todo; el loop de etiquetas usa
+`tileHasWindows()` (lookup por id si el workspace no está en `pWorkspace`).
+
+**Verificado**: stack de 8 patches aplica sobre el pin, compila y `make
+OverviewSourceTests` sigue con los **10 fallos preexistentes**; `make canvas-test`
+y `HyprexpoLogicTests` en verde; `hyprexpo-rebuild.sh` instaló el `.so` con
+`label_above`/`border_color_empty`; `hyprctl reload` + `configerrors` vacío (los
+gaps ya se ven en la grilla viva).
+
+**Aplicar**: reiniciar Hyprland (el `.so` sólo carga al arrancar).
+
+**Revertir**: `label_above = 0`, `label_skip_empty = 0`,
+`border_color_empty = ""` + `hyprctl reload` (necesita el `.so` nuevo cargado);
+`gaps_in`/`gaps_out` a 16/22 si se quiere la grilla anterior más grande.
+
 ## Cambio 2026-11-28f — un solo outline y zoom también para el espacio actual
 
 **Motivo**: los marcos de 3 px del espacio actual y del seleccionado eran del

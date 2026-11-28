@@ -1,0 +1,173 @@
+diff --git a/HyprexpoConfig.hpp b/HyprexpoConfig.hpp
+index 30aaa35..46df1ac 100644
+--- a/HyprexpoConfig.hpp
++++ b/HyprexpoConfig.hpp
+@@ -115,6 +115,14 @@ inline constexpr unsigned    LABEL_BG_COLOR_DEFAULT          = 0x88000000;
+ inline constexpr int         LABEL_BG_ROUNDING_DEFAULT       = 8;
+ inline constexpr const char* LABEL_BG_SHAPE_DEFAULT          = "circle";
+ inline constexpr int         LABEL_PADDING_DEFAULT           = 8;
++// Etiqueta arriba del tile (en el hueco entre filas / franja de la barra) y sólo
++// cuando el espacio tiene ventanas.
++inline constexpr int         LABEL_ABOVE_DEFAULT             = 0;
++inline constexpr int         LABEL_ABOVE_GAP_DEFAULT         = 6;
++inline constexpr int         LABEL_SKIP_EMPTY_DEFAULT        = 0;
++// Outline fino de las celdas vacías: "acá podés caer".
++inline constexpr const char* BORDER_COLOR_EMPTY_DEFAULT      = "";
++inline constexpr int         BORDER_WIDTH_EMPTY_DEFAULT      = 0;
+ inline constexpr const char* LABEL_FONT_FAMILY_DEFAULT       = "sans";
+ inline constexpr int         LABEL_FONT_BOLD_DEFAULT         = 0;
+ inline constexpr int         LABEL_FONT_ITALIC_DEFAULT       = 0;
+diff --git a/OverviewRender.cpp b/OverviewRender.cpp
+index 4cda62b..f22ccb1 100644
+--- a/OverviewRender.cpp
++++ b/OverviewRender.cpp
+@@ -660,6 +660,14 @@ void COverview::fullRender() {
+     static auto* const* PLBGROUND   = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:label_bg_rounding")->getDataStaticPtr();
+     static auto const*  PLBGSHAPE   = (Hyprlang::STRING const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:label_bg_shape")->getDataStaticPtr();
+     static auto* const* PLBGPAD     = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:label_padding")->getDataStaticPtr();
++    // Etiqueta arriba del tile (en el hueco entre filas / franja de la barra) y
++    // sólo para espacios con ventanas.
++    static auto* const* PLABELABOVE = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:label_above")->getDataStaticPtr();
++    static auto* const* PLABOVEGAP  = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:label_above_gap")->getDataStaticPtr();
++    static auto* const* PLABELSKIP  = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:label_skip_empty")->getDataStaticPtr();
++    // Outline fino de las celdas vacías: "acá podés caer".
++    static auto const*  PBCOLEMPTY  = (Hyprlang::STRING const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:border_color_empty")->getDataStaticPtr();
++    static auto* const* PBWEMPTY    = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:border_width_empty")->getDataStaticPtr();
+ 
+     static auto* const* PBWIDTH     = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:border_width")->getDataStaticPtr();
+     static auto const*  PBCOLCUR    = (Hyprlang::STRING const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:border_color_current")->getDataStaticPtr();
+@@ -710,6 +718,18 @@ void COverview::fullRender() {
+         return std::to_string(image.workspaceID);
+     };
+ 
++    // ¿El espacio de este tile tiene algo adentro? Las celdas del lienzo sin
++    // workspace (id planeado) y los espacios vacíos devuelven false.
++    auto tileHasWindows = [&](const SWorkspaceImage& image) {
++        if (image.pWorkspace)
++            return image.pWorkspace->getWindowCount() > 0;
++        for (const auto& workspace : State::workspaceState()->workspacesCopy()) {
++            if (workspace && workspace->m_id == image.workspaceID)
++                return workspace->getWindowCount() > 0;
++        }
++        return false;
++    };
++
+     auto renderLabel = [&](SP<Render::ITexture>& tex, Vector2D& sz, const std::string& label, const CHyprColor& col, float scaleMul, const CBox& tile, const std::string& anchor,
+                            int offsetX, int offsetY, int fontSize) {
+         if (label.empty())
+@@ -730,6 +750,20 @@ void COverview::fullRender() {
+ 
+         static auto* const* PLPIXELSNAP = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:label_pixel_snap")->getDataStaticPtr();
+ 
++        // label_above: la etiqueta cuelga del borde SUPERIOR del tile, en el hueco
++        // entre filas (o en la franja que deja la barra), en vez de tapar el
++        // contenido de la ventana.
++        CBox        labelTile    = tile;
++        std::string labelAnchor  = anchor;
++        int         labelOffsetY = offsetY;
++        if (**PLABELABOVE != 0) {
++            const bool right = anchor == "top-right" || anchor == "bottom-right";
++            const bool left  = anchor == "top-left" || anchor == "bottom-left";
++            labelTile        = CBox{tile.x, tile.y, tile.w, 0.0};
++            labelAnchor      = right ? "bottom-right" : (left ? "bottom-left" : "bottom-center");
++            labelOffsetY     = **PLABOVEGAP;
++        }
++
+         auto placeBox = [&](const CBox& tileBox, const Vector2D& size, const std::string& anchorName, int offsetX2, int offsetY2) -> CBox {
+             double x = tileBox.x, y = tileBox.y;
+             if (anchorName == "top-left") {
+@@ -744,10 +778,17 @@ void COverview::fullRender() {
+             } else if (anchorName == "bottom-right") {
+                 x += tileBox.w - size.x - offsetX2;
+                 y += tileBox.h - size.y - offsetY2;
++            } else if (anchorName == "bottom-center") {
++                x += (tileBox.w - size.x) / 2.0;
++                y += tileBox.h - size.y - offsetY2;
+             } else {
+                 x += (tileBox.w - size.x) / 2.0;
+                 y += (tileBox.h - size.y) / 2.0;
+             }
++
++            // Nunca dejar la etiqueta por encima del borde de la pantalla (la
++            // fila de arriba la apoya en el hueco que deja la barra).
++            y = std::max(y, 2.0);
+             return CBox{x, y, (double)size.x, (double)size.y};
+         };
+ 
+@@ -761,7 +802,7 @@ void COverview::fullRender() {
+                 bgSize            = {side, side};
+                 roundPx           = (shape == "circle") ? std::lround(side / 2.0) : 0;
+             }
+-            CBox bg = placeBox(tile, bgSize, anchor, offsetX, offsetY);
++            CBox bg = placeBox(labelTile, bgSize, labelAnchor, offsetX, labelOffsetY);
+             CBox lb{bg.x + (bg.w - sz.x) / 2.0, bg.y + (bg.h - sz.y) / 2.0, (double)sz.x, (double)sz.y};
+             if (**PLPIXELSNAP) {
+                 bg.round();
+@@ -781,7 +822,7 @@ void COverview::fullRender() {
+         };
+ 
+         auto drawNoBG = [&]() {
+-            CBox lb = placeBox(tile, sz, anchor, offsetX, offsetY);
++            CBox lb = placeBox(labelTile, sz, labelAnchor, offsetX, labelOffsetY);
+             if (**PLPIXELSNAP)
+                 lb.round();
+             if (use3D) {
+@@ -923,7 +964,10 @@ void COverview::fullRender() {
+ 
+             const bool labelEnabled = **PLABELEN || showWorkspaceNumbers;
+             const std::string labelShow = showWorkspaceNumbers ? "always" : std::string{*PLABELSHOW};
+-            if (Hyprexpo::shouldShowWorkspaceLabel(labelEnabled, labelShow, (int)id == labelHoveredID, (int)id == kbFocusID, (int)id == openedID)) {
++            // Sin ventanas no hay etiqueta: las celdas vacías del lienzo no
++            // muestran número ni nombre (sólo su outline fino).
++            const bool labelHere = (int)**PLABELSKIP == 0 || tileHasWindows(image);
++            if (labelHere && Hyprexpo::shouldShowWorkspaceLabel(labelEnabled, labelShow, (int)id == labelHoveredID, (int)id == kbFocusID, (int)id == openedID)) {
+                 std::string label;
+                 const std::string mode = showWorkspaceNumbers ? std::string{"id"} : std::string{*PLABELMODE};
+                 if ((dynamicGrid || canvasMode) && showWorkspaceNames) {
+@@ -984,6 +1028,20 @@ void COverview::fullRender() {
+     const std::string currentFallback   = Hyprexpo::resolveBorderSpec(std::string{*PBGRCUR}, currentLegacySpec);
+     const std::string hoverFallback     = Hyprexpo::resolveBorderSpec(std::string{*PBGREHOV}, hoverLegacySpec);
+ 
++    // Celdas VACÍAS (sin ventanas): outline fino para que se lea "acá podés
++    // caer". Sólo las que no tienen nada adentro; las que tienen ventanas no
++    // llevan borde base, así la grilla no se recarga de marcos.
++    if (const std::string emptyBorder = Hyprexpo::resolveBorderSpec(std::string{*PBCOLEMPTY}, std::string{}); !emptyBorder.empty()) {
++        const int emptyWidth = **PBWEMPTY > 0 ? **PBWEMPTY : (int)**PBWIDTH;
++        for (int id = 0; id < (int)images.size(); ++id) {
++            if (!isTileValid(id) || id == openedID || id == hoveredID || id == kbFocusID)
++                continue;
++            if (tileHasWindows(images[id]))
++                continue;
++            drawBorderForID(id, emptyBorder, std::string{}, RND_CUR, emptyWidth);
++        }
++    }
++
+     // Default border for every OTHER tile. The stock plugin exposes
+     // `border_color` ("default border (unused tiles)") but the render never read
+     // it, so inactive/empty workspaces had no outline at all. Drawn first so the
+diff --git a/PluginConfig.cpp b/PluginConfig.cpp
+index 2155dc6..da27c43 100644
+--- a/PluginConfig.cpp
++++ b/PluginConfig.cpp
+@@ -194,6 +194,21 @@ void registerHyprexpoConfigValues() {
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:label_bg_rounding", "label background rounding", HyprexpoConfig::LABEL_BG_ROUNDING_DEFAULT));
+     addConfigValue(makeShared<Config::Values::CStringValue>("plugin:hyprexpo:label_bg_shape", "label background shape", HyprexpoConfig::LABEL_BG_SHAPE_DEFAULT));
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:label_padding", "label padding", HyprexpoConfig::LABEL_PADDING_DEFAULT));
++    // Etiqueta arriba del tile (en el hueco) y sólo si el espacio tiene ventanas.
++    addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:label_above",
++                                                         "draw the label above the tile, in the gutter instead of over the window", HyprexpoConfig::LABEL_ABOVE_DEFAULT,
++                                                         Config::Values::SIntValueOptions{.min = 0, .max = 1}));
++    addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:label_above_gap", "pixels between the label and the tile top when label_above is on",
++                                                         HyprexpoConfig::LABEL_ABOVE_GAP_DEFAULT));
++    addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:label_skip_empty",
++                                                         "hide the label on workspaces without windows (empty canvas cells)", HyprexpoConfig::LABEL_SKIP_EMPTY_DEFAULT,
++                                                         Config::Values::SIntValueOptions{.min = 0, .max = 1}));
++    // Outline fino de las celdas vacías: señal de "podés caer acá".
++    addConfigValue(makeShared<Config::Values::CStringValue>("plugin:hyprexpo:border_color_empty",
++                                                            "thin outline for empty cells (nothing to land on yet); empty = off",
++                                                            HyprexpoConfig::BORDER_COLOR_EMPTY_DEFAULT));
++    addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:border_width_empty", "border width for empty cells (0 = border_width)",
++                                                         HyprexpoConfig::BORDER_WIDTH_EMPTY_DEFAULT));
+     // label font styling and pixel snapping
+     addConfigValue(makeShared<Config::Values::CStringValue>("plugin:hyprexpo:label_font_family", "label font family", HyprexpoConfig::LABEL_FONT_FAMILY_DEFAULT));
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:label_font_bold", "label font bold", HyprexpoConfig::LABEL_FONT_BOLD_DEFAULT));
