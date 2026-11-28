@@ -61,7 +61,7 @@ window.__ModuleLoader__.load({
       6: { action: "previousWorkspace" },
       7: { action: "nextWorkspace" },
       8: null,
-      9: { action: "focusComposer" },
+      9: { action: "startOrWorkspace" },
       10: { key: "Tab", code: "Tab" },
       11: { key: "Enter", code: "Enter" },
     };
@@ -376,8 +376,54 @@ window.__ModuleLoader__.load({
         const workspace = service("uiWorkspace");
         if (workspace) workspace.startSession();
       };
+      /**
+       * Start: nueva sesión. Si ya estás en una sesión vacía (recién creada),
+       * abre el selector de carpeta para elegir el workspace de la próxima.
+       */
+      const startOrWorkspace = () => {
+        const ui = service("uiWorkspace");
+        if (!ui) return;
+        const sessions = service("sessions");
+        const current = currentSession();
+        let summary;
+        try {
+          summary = current === undefined ? undefined : sessions?.list.getSnapshot().byId?.[current];
+        } catch {
+          summary = undefined;
+        }
+        if (!summary?.blank) {
+          startConversation();
+          return;
+        }
+        const workspaces = service("workspaces");
+        void (async () => {
+          try {
+            const path = await ui.pickDirectory();
+            if (!path || !workspaces) return;
+            const workspace = await workspaces.create({ path });
+            await ui.openWorkspace(workspace.workspaceId);
+          } catch (error) {
+            console.warn("gamepad: no se pudo elegir el workspace", error);
+          }
+        })();
+      };
+      /** Select (−) apretado ahora: + y − juntos abren el lanzador desde el motor. */
+      const selectHeld = () => {
+        try {
+          const pads = win.navigator?.getGamepads?.() || [];
+          const pad = Array.from(pads).find((item) => item && item.connected !== false);
+          return Boolean(pad?.buttons?.[8]?.pressed);
+        } catch {
+          return false;
+        }
+      };
       const ACTIONS = {
         focusComposer,
+        startOrWorkspace: () => {
+          win.setTimeout(() => {
+            if (!selectHeld()) startOrWorkspace();
+          }, 120);
+        },
         previousSession: () => moveSession(-1),
         nextSession: () => moveSession(1),
         previousWorkspace: () => moveWorkspace(-1),

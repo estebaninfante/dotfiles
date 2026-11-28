@@ -23,7 +23,7 @@ manejadores de teclado que con un teclado físico.
 | ZL / L2 (6) | workspace anterior |
 | ZR / R2 (7) | workspace siguiente |
 | Select / − (8) | **sin mapeo**: lo usa el motor para el dictado |
-| Start / + (9) | foco al compositor de DSH (solo fuera de un campo y sin diálogo/menú abierto) |
+| Start / + (9) | **nueva sesión**; si ya estás en una sesión vacía, abre el selector de carpeta para elegir el workspace de la próxima |
 | L3 (10) | `Tab` |
 | R3 (11) | `Enter` |
 | Home (16) | **sin mapeo**: el motor lo usa para abrir la grilla |
@@ -33,6 +33,12 @@ Las acciones de sesión y workspace no mandan teclas: usan los servicios del
 cliente (`sessions`, `uiSession`, `uiWorkspace`, `workspaces`) para abrir la
 sesión siguiente, la anterior, un workspace o una conversación nueva. La sesión
 actual se detecta por la referencia `mainView` del controlador de sesiones.
+
+**Start (nueva sesión)**: crea una sesión en el workspace actual. Si la sesión
+actual ya está vacía (recién creada), abre el selector de carpeta del host y
+registra/abre ese workspace. Antes de actuar espera 120 ms: si en ese tiempo
+también se apretó Select (−), no hace nada, porque **− + + a la vez abre el
+lanzador de Omarchy** (ese acorde lo resuelve el motor).
 
 Al cambiar de sesión (L/R) se recorre esta cola:
 

@@ -91,6 +91,12 @@ function createHarness({ tagName = "BODY" } = {}) {
       frames.set(id, callback);
       return id;
     },
+    clearTimeout(id) {
+      globalThis.clearTimeout(id);
+    },
+    setTimeout(callback, milliseconds) {
+      return globalThis.setTimeout(callback, milliseconds);
+    },
     cancelAnimationFrame(id) {
       frames.delete(id);
     },
@@ -292,29 +298,48 @@ test("L y R cambian de sesión con los servicios del arnés", () => {
   harness.cleanup();
 });
 
-test("Start enfoca el compositor sin escribir nada", () => {
+test("Start crea una sesión nueva cuando ya hay conversación", async () => {
   const harness = createHarness();
-  mount(harness);
+  let started = 0;
+  const sessions = {
+    list: { getSnapshot: () => ({ ids: ["a"], byId: { a: { updatedAt: 10, blank: false } } }) },
+    retainInfo: (id) => ({ getSnapshot: () => ({ retainedBy: { mainView: id === "a" ? 1 : 0 } }) }),
+  };
+  const uiWorkspace = { startSession: () => { started += 1; } };
+  mount(harness, undefined, { sessions, uiWorkspace, workspaces: { list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) } } });
 
   press(harness, 9);
   tick(harness, 0);
-  tick(harness, 140);
-  tick(harness, 280);
+  await new Promise((resolve) => setTimeout(resolve, 160));
 
+  assert.equal(started, 1);
   assert.equal(harness.events.length, 0);
-  assert.equal(harness.composer.focusCount, 1, "enfoca una sola vez mientras se mantiene");
   harness.cleanup();
 });
 
-test("Start no roba el foco si se está tipeando en un input", () => {
-  const harness = createHarness({ tagName: "INPUT" });
-  mount(harness);
+test("Start en una sesión vacía abre el selector de carpeta", async () => {
+  const harness = createHarness();
+  const calls = [];
+  const sessions = {
+    list: { getSnapshot: () => ({ ids: ["nueva"], byId: { nueva: { updatedAt: 10, blank: true } } }) },
+    retainInfo: (id) => ({ getSnapshot: () => ({ retainedBy: { mainView: id === "nueva" ? 1 : 0 } }) }),
+  };
+  const uiWorkspace = {
+    pickDirectory: async () => { calls.push("pick"); return "/tmp/proyecto"; },
+    openWorkspace: async (id) => { calls.push("open:" + id); },
+    startSession: () => { calls.push("start"); },
+  };
+  const workspaces = {
+    create: async (input) => { calls.push("create:" + input.path); return { workspaceId: "w1" }; },
+    list: { getSnapshot: () => ({ items: [], archivedSessionIds: [] }) },
+  };
+  mount(harness, undefined, { sessions, uiWorkspace, workspaces });
 
   press(harness, 9);
   tick(harness, 0);
+  await new Promise((resolve) => setTimeout(resolve, 200));
 
-  assert.equal(harness.events.length, 0);
-  assert.equal(harness.composer.focusCount, 0);
+  assert.deepEqual(calls, ["pick", "create:/tmp/proyecto", "open:w1"]);
   harness.cleanup();
 });
 
