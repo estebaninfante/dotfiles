@@ -1,5 +1,49 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-11-28c — la selección crece con animación (y el espacio actual no)
+
+**Motivo**: el borde solo no alcanzaba para leer la grilla de un vistazo; el
+usuario pidió que el workspace seleccionado **aumente de tamaño** con una
+animación linda, y que la selección quede clara.
+
+**Por qué no se veía antes**: `hover_scale` estaba cableado SOLO dentro del
+bloque `EXPO_3D`, así que en la grilla plana no existía; y el render aplicaba el
+crecimiento únicamente al tile con el **puntero** (`hoveredID`), nunca al
+seleccionado con joystick/teclado (`kbFocusID`). Con el mando, la selección no
+tenía ninguna señal de tamaño.
+
+**Comportamiento nuevo**:
+
+- Clave nueva `plugin:hyprexpo:focus_scale` (default `1.0` = apagado): factor de
+  crecimiento del tile **seleccionado** (joystick/teclado). `hover_scale` sigue
+  siendo el del **puntero**. Ahora las dos valen en plano y en 3D.
+- El crecimiento es **animado**: cada tile tiene su escala y se acerca al
+  objetivo con una exponencial de tau ≈ 85 ms (≈150 ms visibles), así el tile
+  "respira" al moverse en vez de saltar. Si algo sigue en movimiento se pide otro
+  frame (la animación no depende de mover el mouse).
+- El **espacio actual** (`openedID`) no crece: ya tiene su outline naranja. Al
+  moverse, el tile anterior se encoge suave mientras el nuevo crece.
+- En grilla estática: `hover_scale = 1.04`, `focus_scale = 1.09`.
+
+**Implementación**: `linux/patches/hyprexpo-selection-scale.patch` (séptimo patch,
+aplica sobre el árbol con el lienzo y las diagonales). `Overview.hpp` guarda
+`tileScales` + reloj; `OverviewRender::updateTileScales()` hace la interpolación
+y el loop de tiles usa esa escala; `PluginConfig`/`HyprexpoConfig` registran
+`focus_scale` (rango 1.0–1.35). `hyprexpo-rebuild.sh` aplica el patch y falla si
+se pierde `updateTileScales`.
+
+**Verificado**: build del stack completo sobre el pin OK; `make canvas-test` y
+`HyprexpoLogicTests` en verde; `OverviewSourceTests` sigue con los **10 fallos
+preexistentes** (no se agregó ninguno); `.so` instalado con `focus_scale`.
+`hyprctl reload` OK y `configerrors` vacío (focus_scale se cablea recién cuando el
+`.so` nuevo esté cargado).
+
+**Aplicar**: `.so` instalado, se carga al reiniciar Hyprland. `hover_scale` ya
+anda en la sesión viva (crecimiento sin animación hasta el reinicio).
+
+**Revertir**: `focus_scale = 1.0` (y/o `hover_scale = 1.0`) + `hyprctl reload`;
+para sacar el código, quitar el `git apply` del séptimo patch.
+
 ## Cambio 2026-11-28b — un gesto diagonal del joystick cae en la diagonal (un paso)
 
 **Motivo**: con la grilla abierta, girar el stick abajo-derecha no iba a ese

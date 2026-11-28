@@ -1,8 +1,8 @@
-diff --git c/CanvasGrid.cpp i/CanvasGrid.cpp
+diff --git a/CanvasGrid.cpp b/CanvasGrid.cpp
 new file mode 100644
 index 0000000..891c0a0
 --- /dev/null
-+++ i/CanvasGrid.cpp
++++ b/CanvasGrid.cpp
 @@ -0,0 +1,232 @@
 +#include "CanvasGrid.hpp"
 +
@@ -236,11 +236,11 @@ index 0000000..891c0a0
 +}
 +
 +} // namespace HyprexpoCanvas
-diff --git c/CanvasGrid.hpp i/CanvasGrid.hpp
+diff --git a/CanvasGrid.hpp b/CanvasGrid.hpp
 new file mode 100644
 index 0000000..d53a367
 --- /dev/null
-+++ i/CanvasGrid.hpp
++++ b/CanvasGrid.hpp
 @@ -0,0 +1,69 @@
 +#pragma once
 +
@@ -311,10 +311,10 @@ index 0000000..d53a367
 +int64_t nextPlannedID(const SState& state, const SIdPlan& plan, const std::vector<int64_t>& existingIDs);
 +
 +} // namespace HyprexpoCanvas
-diff --git c/HyprexpoConfig.hpp i/HyprexpoConfig.hpp
+diff --git a/HyprexpoConfig.hpp b/HyprexpoConfig.hpp
 index 97813a3..86cde73 100644
---- c/HyprexpoConfig.hpp
-+++ i/HyprexpoConfig.hpp
+--- a/HyprexpoConfig.hpp
++++ b/HyprexpoConfig.hpp
 @@ -50,6 +50,11 @@ inline constexpr int         SKIP_EMPTY_DEFAULT              = 0;
  inline constexpr int         MAX_WORKSPACE_DEFAULT           = 0;
  inline constexpr int         SHOW_WORKSPACE_NUMBERS_DEFAULT  = 0;
@@ -327,10 +327,10 @@ index 97813a3..86cde73 100644
  inline constexpr unsigned    WORKSPACE_NUMBER_COLOR_DEFAULT  = 0xFFFFFFFF;
  inline constexpr int         GESTURE_DISTANCE_DEFAULT        = 200;
  inline constexpr int         GESTURE_FINGERS_DEFAULT         = 0;
-diff --git c/Makefile i/Makefile
+diff --git a/Makefile b/Makefile
 index 79efb6b..33bc6f4 100644
---- c/Makefile
-+++ i/Makefile
+--- a/Makefile
++++ b/Makefile
 @@ -22,13 +22,14 @@ LINK_DEPS = pangocairo xkbcommon $(LUA_PKG_CONFIG)
  INCLUDES = $(shell pkg-config --cflags $(PKG_CONFIG_DEPS))
  LIBS = $(shell pkg-config --libs $(LINK_DEPS)) -lGLESv2 -lEGL
@@ -362,10 +362,10 @@ index 79efb6b..33bc6f4 100644
  # --- Release ceremony -----------------------------------------------------
  # 1. make check-pins          verify hyprpm pins are on the release history
  # 2. make version vX.Y.Z+N   set + commit the VERSION file
-diff --git c/Overview.cpp i/Overview.cpp
-index 8bc3fd8..7241e65 100644
---- c/Overview.cpp
-+++ i/Overview.cpp
+diff --git a/Overview.cpp b/Overview.cpp
+index 8bc3fd8..089211a 100644
+--- a/Overview.cpp
++++ b/Overview.cpp
 @@ -1131,6 +1131,114 @@ Hyprexpo::SGridShape COverview::currentGridShape() const {
      return gridShape;
  }
@@ -481,7 +481,7 @@ index 8bc3fd8..7241e65 100644
  double COverview::currentOuterInset() const {
      const auto MON = pMonitor.lock();
      if (!MON)
-@@ -1258,8 +1366,34 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
+@@ -1258,7 +1366,37 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
      gridStartID = methodStartID;
      gridSlots   = std::max(1, gridShape.cols * gridShape.rows);
  
@@ -512,39 +512,22 @@ index 8bc3fd8..7241e65 100644
 +    }
 +
      const bool anchorSelector = !methodCenter || (!skipEmpty && maxWorkspace > 0 && methodStartID != startedOn->m_id);
--    if (anchorSelector) {
-+    if (anchorSelector && !canvasMode) {
++
++    // El lienzo arma sus propios asientos (arriba) y no pasa por la enumeracion
++    // de ids de la grilla fija/dinamica: quedaria pisando el estado del canvas.
++    if (!canvasMode) {
+     if (anchorSelector) {
          PHLWORKSPACE PWORKSPACESTART;
          for (const auto& workspace : State::workspaceState()->workspacesCopy()) {
-             if (workspace->m_id == methodStartID) {
-@@ -1274,7 +1408,7 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
-         pMonitor->m_activeWorkspace = PWORKSPACESTART;
+@@ -1393,6 +1531,7 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
+         for (size_t i = 0; i < visibleWorkspaceIDs.size(); ++i)
+             images[i].workspaceID = visibleWorkspaceIDs[i];
      }
++    } // !canvasMode
  
--    if (methodCenter) {
-+    if (methodCenter && !canvasMode) {
-         int currentID = methodStartID;
-         int firstID   = currentID;
+     Render::GL::g_pHyprOpenGL->makeEGLCurrent();
  
-@@ -1323,7 +1457,7 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
-             image.workspaceID = currentID;
-         }
- 
--    } else {
-+    } else if (!canvasMode) {
-         int currentID         = methodStartID;
-         images[0].workspaceID = currentID;
- 
-@@ -1344,7 +1478,7 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
-         pMonitor->m_activeWorkspace = startedOn;
- 
-     // Keep Hyprland's monitor-aware ordering and apply the cap only to emitted IDs.
--    if (!skipEmpty && maxWorkspace > 0) {
-+    if (!canvasMode && !skipEmpty && maxWorkspace > 0) {
-         for (auto& image : images) {
-             if (image.workspaceID > maxWorkspace)
-                 image.workspaceID = WORKSPACE_INVALID;
-@@ -1423,6 +1557,16 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
+@@ -1423,6 +1562,16 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
              currentid = i;
  
          image.pWorkspace = PWORKSPACE;
@@ -561,10 +544,10 @@ index 8bc3fd8..7241e65 100644
          Hyprexpo::Capture::captureWorkspacePreview({
              .monitor              = PMONITOR,
              .workspace            = PWORKSPACE,
-diff --git c/Overview.hpp i/Overview.hpp
+diff --git a/Overview.hpp b/Overview.hpp
 index b7d2940..18359ce 100644
---- c/Overview.hpp
-+++ i/Overview.hpp
+--- a/Overview.hpp
++++ b/Overview.hpp
 @@ -3,6 +3,7 @@
  #define WLR_USE_UNSTABLE
  
@@ -611,10 +594,10 @@ index b7d2940..18359ce 100644
      // Ancla y tamaño del set de espacios de ESTE monitor tal como lo declara
      // `workspace_method` ("<salida> first N" + columns x rows). Sirve para el
      // clic en el fondo: el hueco nuevo tiene que caer dentro del set del monitor
-diff --git c/OverviewInteraction.cpp i/OverviewInteraction.cpp
-index 2e4271f..2f77475 100644
---- c/OverviewInteraction.cpp
-+++ i/OverviewInteraction.cpp
+diff --git a/OverviewInteraction.cpp b/OverviewInteraction.cpp
+index 2e4271f..2b23a0c 100644
+--- a/OverviewInteraction.cpp
++++ b/OverviewInteraction.cpp
 @@ -38,14 +38,21 @@ bool COverview::selectHoveredWorkspace() {
  // 28..36 en la externa). Se busca DENTRO del set y no "el proximo id libre de
  // Hyprland" a proposito: el 10 es el espacio de leia y 11..20 los del asiento,
@@ -686,10 +669,77 @@ index 2e4271f..2f77475 100644
      ensureKbFocusInitialized();
      if (kbFocusID == -1)
          return false;
-diff --git c/OverviewRender.cpp i/OverviewRender.cpp
+@@ -801,30 +847,48 @@ bool COverview::onKbMoveFocus(const std::string& dir) {
+     if (closing)
+         return false;
+ 
+-    int                   dx = 0;
+-    int                   dy = 0;
+-    Hyprexpo::EDirection direction;
+-    if (dir == "left") {
+-        dx        = -1;
+-        direction = Hyprexpo::EDirection::Left;
+-    } else if (dir == "right") {
+-        dx        = 1;
+-        direction = Hyprexpo::EDirection::Right;
+-    } else if (dir == "up") {
+-        dy        = -1;
+-        direction = Hyprexpo::EDirection::Up;
+-    } else if (dir == "down") {
+-        dy        = 1;
+-        direction = Hyprexpo::EDirection::Down;
+-    } else
++    // 8 direcciones: las diagonales ("down-right") son UN paso que mueve x e y
++    // a la vez. En el lienzo es una sola celda en diagonal; en la grilla fija se
++    // resuelve como vertical + horizontal, que es lo que hacia expo_move.
++    const auto move = Hyprexpo::parseMoveDirection(dir);
++    if (!move)
+         return false;
+ 
+-    if (moveFocus(dx, dy)) {
++    const auto directionOf = [](int dx, int dy) {
++        if (dx < 0)
++            return Hyprexpo::EDirection::Left;
++        if (dx > 0)
++            return Hyprexpo::EDirection::Right;
++        if (dy < 0)
++            return Hyprexpo::EDirection::Up;
++        return Hyprexpo::EDirection::Down;
++    };
++
++    if (canvasMode) {
++        if (moveFocus(move->dx, move->dy)) {
++            damage();
++            return true;
++        }
++        return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, move->dy));
++    }
++
++    if (move->diagonal()) {
++        const bool movedVertical   = moveFocus(0, move->dy);
++        const bool movedHorizontal = moveFocus(move->dx, 0);
++        if (movedVertical || movedHorizontal) {
++            damage();
++            return true;
++        }
++        return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, 0)) ||
++               moveOverviewFocusAcrossMonitors(this, directionOf(0, move->dy));
++    }
++
++    if (moveFocus(move->dx, move->dy)) {
+         damage();
+         return true;
+     }
+ 
+-    return moveOverviewFocusAcrossMonitors(this, direction);
++    return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, move->dy));
+ }
+ 
+ bool COverview::onKbConfirm() {
+diff --git a/OverviewRender.cpp b/OverviewRender.cpp
 index d9d5798..c943012 100644
---- c/OverviewRender.cpp
-+++ i/OverviewRender.cpp
+--- a/OverviewRender.cpp
++++ b/OverviewRender.cpp
 @@ -69,6 +69,16 @@ void COverview::redrawID(int id, bool forcelowres) {
          }
      }
@@ -752,10 +802,10 @@ index d9d5798..c943012 100644
          drawBorderForID(kbFocusID, std::string{*PBCOLFOC}, std::string{*PBGREFOC}, RND_FOC);
  
      const auto OVERVIEWKEY = overviewMonitorKey(MON);
-diff --git c/PluginConfig.cpp i/PluginConfig.cpp
+diff --git a/PluginConfig.cpp b/PluginConfig.cpp
 index 182c8f8..844a5bc 100644
---- c/PluginConfig.cpp
-+++ i/PluginConfig.cpp
+--- a/PluginConfig.cpp
++++ b/PluginConfig.cpp
 @@ -63,6 +63,12 @@ void registerHyprexpoConfigValues() {
  
      // Local fork keys (3D grid, glass, reverse_rows...). Stock plugin lacks them.
@@ -769,10 +819,10 @@ index 182c8f8..844a5bc 100644
      addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:block_pointer_lock",
                                                           "ignore zwp_pointer_constraints lock requests; avoids a core activate/simulateMouseMovement recursion crash (2026-10-09)",
                                                           1, Config::Values::SIntValueOptions{.min = 0, .max = 1}));
-diff --git c/scripts/run-nested.sh i/scripts/run-nested.sh
+diff --git a/scripts/run-nested.sh b/scripts/run-nested.sh
 index bcc5c37..3e218e5 100755
---- c/scripts/run-nested.sh
-+++ i/scripts/run-nested.sh
+--- a/scripts/run-nested.sh
++++ b/scripts/run-nested.sh
 @@ -97,8 +97,12 @@ for ((i = 2; i <= OUTPUTS; i++)); do
  done
  
@@ -797,11 +847,11 @@ index bcc5c37..3e218e5 100755
      background_transparent = ${HYPREXPO_DEV_BG_TRANSPARENT:-0}
      tile_transparent = ${HYPREXPO_DEV_TILE_TRANSPARENT:-1}
  
-diff --git c/tests/CanvasGridTests.cpp i/tests/CanvasGridTests.cpp
+diff --git a/tests/CanvasGridTests.cpp b/tests/CanvasGridTests.cpp
 new file mode 100644
 index 0000000..4bbc331
 --- /dev/null
-+++ i/tests/CanvasGridTests.cpp
++++ b/tests/CanvasGridTests.cpp
 @@ -0,0 +1,135 @@
 +// El lienzo de workspaces, reducido a C++ puro: celdas, siembra numpad, ids
 +// planeados y vista 3x3. Corre sin compositor (`make canvas-test`).

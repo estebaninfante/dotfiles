@@ -1,7 +1,7 @@
-diff --git c/Dispatchers.cpp i/Dispatchers.cpp
+diff --git a/Dispatchers.cpp b/Dispatchers.cpp
 index 5dafa5c..4e6e092 100644
---- c/Dispatchers.cpp
-+++ i/Dispatchers.cpp
+--- a/Dispatchers.cpp
++++ b/Dispatchers.cpp
 @@ -607,12 +607,14 @@ static SDispatchResult onKbFocusDispatcher(std::string arg) {
      if (!OV)
          return {};
@@ -22,10 +22,10 @@ index 5dafa5c..4e6e092 100644
  }
  
  static SDispatchResult onKbConfirmDispatcher(std::string arg) {
-diff --git c/HyprexpoLogic.cpp i/HyprexpoLogic.cpp
+diff --git a/HyprexpoLogic.cpp b/HyprexpoLogic.cpp
 index 804c3c8..eb3c92d 100644
---- c/HyprexpoLogic.cpp
-+++ i/HyprexpoLogic.cpp
+--- a/HyprexpoLogic.cpp
++++ b/HyprexpoLogic.cpp
 @@ -504,6 +504,38 @@ int fallbackTokenToVisibleIndex(const std::string& token) {
      return -1;
  }
@@ -65,10 +65,10 @@ index 804c3c8..eb3c92d 100644
  static int hexTo(char c) {
      if (c >= '0' && c <= '9')
          return c - '0';
-diff --git c/HyprexpoLogic.hpp i/HyprexpoLogic.hpp
+diff --git a/HyprexpoLogic.hpp b/HyprexpoLogic.hpp
 index 8256a84..5eb8ff6 100644
---- c/HyprexpoLogic.hpp
-+++ i/HyprexpoLogic.hpp
+--- a/HyprexpoLogic.hpp
++++ b/HyprexpoLogic.hpp
 @@ -206,6 +206,19 @@ std::string              decodeConfigString(const void* dataptr, bool underlying
  std::string              fallbackTokenForVisibleIndex(int visibleIndex);
  int                      fallbackTokenToVisibleIndex(const std::string& token);
@@ -89,81 +89,10 @@ index 8256a84..5eb8ff6 100644
  bool                     parseHexRGBA8(const std::string& value, SColorRGBA& out);
  bool                     parseSolidColorSpec(const std::string& value, SColorRGBA& out);
  SGradientSpec            parseGradientSpec(const std::string& value);
-diff --git c/OverviewInteraction.cpp i/OverviewInteraction.cpp
-index 2f77475..2b23a0c 100644
---- c/OverviewInteraction.cpp
-+++ i/OverviewInteraction.cpp
-@@ -847,30 +847,48 @@ bool COverview::onKbMoveFocus(const std::string& dir) {
-     if (closing)
-         return false;
- 
--    int                   dx = 0;
--    int                   dy = 0;
--    Hyprexpo::EDirection direction;
--    if (dir == "left") {
--        dx        = -1;
--        direction = Hyprexpo::EDirection::Left;
--    } else if (dir == "right") {
--        dx        = 1;
--        direction = Hyprexpo::EDirection::Right;
--    } else if (dir == "up") {
--        dy        = -1;
--        direction = Hyprexpo::EDirection::Up;
--    } else if (dir == "down") {
--        dy        = 1;
--        direction = Hyprexpo::EDirection::Down;
--    } else
-+    // 8 direcciones: las diagonales ("down-right") son UN paso que mueve x e y
-+    // a la vez. En el lienzo es una sola celda en diagonal; en la grilla fija se
-+    // resuelve como vertical + horizontal, que es lo que hacia expo_move.
-+    const auto move = Hyprexpo::parseMoveDirection(dir);
-+    if (!move)
-         return false;
- 
--    if (moveFocus(dx, dy)) {
-+    const auto directionOf = [](int dx, int dy) {
-+        if (dx < 0)
-+            return Hyprexpo::EDirection::Left;
-+        if (dx > 0)
-+            return Hyprexpo::EDirection::Right;
-+        if (dy < 0)
-+            return Hyprexpo::EDirection::Up;
-+        return Hyprexpo::EDirection::Down;
-+    };
-+
-+    if (canvasMode) {
-+        if (moveFocus(move->dx, move->dy)) {
-+            damage();
-+            return true;
-+        }
-+        return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, move->dy));
-+    }
-+
-+    if (move->diagonal()) {
-+        const bool movedVertical   = moveFocus(0, move->dy);
-+        const bool movedHorizontal = moveFocus(move->dx, 0);
-+        if (movedVertical || movedHorizontal) {
-+            damage();
-+            return true;
-+        }
-+        return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, 0)) ||
-+               moveOverviewFocusAcrossMonitors(this, directionOf(0, move->dy));
-+    }
-+
-+    if (moveFocus(move->dx, move->dy)) {
-         damage();
-         return true;
-     }
- 
--    return moveOverviewFocusAcrossMonitors(this, direction);
-+    return moveOverviewFocusAcrossMonitors(this, directionOf(move->dx, move->dy));
- }
- 
- bool COverview::onKbConfirm() {
-diff --git c/tests/HyprexpoLogicTests.cpp i/tests/HyprexpoLogicTests.cpp
+diff --git a/tests/HyprexpoLogicTests.cpp b/tests/HyprexpoLogicTests.cpp
 index 6e8854b..b117107 100644
---- c/tests/HyprexpoLogicTests.cpp
-+++ i/tests/HyprexpoLogicTests.cpp
+--- a/tests/HyprexpoLogicTests.cpp
++++ b/tests/HyprexpoLogicTests.cpp
 @@ -1179,6 +1179,36 @@ int main() {
          expect(SUBSTRING.command == "install", "non-qualifier command is unchanged");
      }
