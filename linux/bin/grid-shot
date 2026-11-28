@@ -21,13 +21,22 @@ STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/grid-shot"
 mkdir -p "$STATE_DIR"
 frame="$STATE_DIR/frame.ppm"
 
-notify() {
-    notify-send -u critical -g "󰅚" --app-name grid-shot "$1" "$2" 2>/dev/null || true
+aviso() {
+    notify -u critical -g "󰅚" --app-name grid-shot "$1" "$2" 2>/dev/null || true
 }
 
 rm -f "$frame"
-if ! grim -t ppm "$frame" 2>/dev/null || [[ ! -s $frame ]]; then
-    notify "No se pudo capturar la grilla" "grim no devolvió imagen"
+# Sólo el monitor con foco, igual que capture-menu: el overlay vive en ese
+# monitor y las coordenadas de la selección tienen que hablar su mismo espacio
+# (un frame de todo el layout desplaza el recorte).
+mon_name=$(hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.focused) | .name' 2>/dev/null)
+if [[ -n ${mon_name:-} && $mon_name != null ]]; then
+    grim -t ppm -o "$mon_name" "$frame" 2>/dev/null || grim -t ppm "$frame" 2>/dev/null
+else
+    grim -t ppm "$frame" 2>/dev/null
+fi
+if [[ ! -s $frame ]]; then
+    aviso "No se pudo capturar la grilla" "grim no devolvió imagen"
     exit 1
 fi
 

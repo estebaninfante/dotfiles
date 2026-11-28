@@ -1,5 +1,30 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-11-28d — PrintScreen en la grilla captura la grilla y abre el overlay
+
+**Motivo**: con la grilla abierta, PrintScreen estaba atado a `shot full`: una
+captura muda de pantalla completa al portapapeles. No aparecía el overlay, no
+se podía elegir zona ni dibujar, y sin ningún aviso parecía que no hacía nada.
+El 10/11 se había cambiado a eso justamente para capturar la grilla (antes
+cerraba la grilla y la foto era del escritorio), pero se perdió el overlay.
+
+**Por qué no alcanza con abrir el overlay con la grilla abierta**: el submap
+`hyprexpo` tiene un `catchall` que resetea en cualquier tecla, así que el
+overlay no podría cerrarse con Escape ni usar sus atajos. Y la grilla sólo
+existe en pantalla mientras el overview está abierto.
+
+**Comportamiento nuevo** (`linux/bin/grid-shot`, bind `Print` y `code:107` del
+submap):
+
+1. `grim` congela el monitor con foco **con la grilla dibujada** (overview abierto).
+2. se cierra el overview (`hyprctl dispatch hyprexpo:expo close`) para que el
+   submap vuelva a `default` y el overlay reciba el teclado.
+3. `capture-menu` levanta el overlay sobre ESE frame (`CAPTURE_MENU_FRAME`, sin
+   volver a congelar), así lo que se elige y se dibuja es la grilla.
+
+**Verificado**: `bash -n`, `luac -p`, `hyprctl reload` + `configerrors` vacío.
+Pendiente la prueba en pantalla (abrir la grilla y apretar Print).
+
 ## Cambio 2026-11-28c — la selección crece con animación (y el espacio actual no)
 
 **Motivo**: el borde solo no alcanzaba para leer la grilla de un vistazo; el

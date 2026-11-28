@@ -98,13 +98,16 @@ if plugin ~= nil then
                 hl.exec_cmd(cmd)
             end
         end
-        -- PrintScreen adentro de la grilla = captura de PANTALLA COMPLETA, sin cerrar
-        -- el overview: lo que se quiere capturar es la grilla en si (no hay "ventana
-        -- activa" que capturar ahi, de ahi el error de `shot active`).
+        -- PrintScreen adentro de la grilla = captura DE LA GRILLA con el overview
+        -- abierto, y la abre en capture-menu para elegir zona y dibujar.
+        -- `grid-shot` la congela con la grilla dibujada y recién después cierra el
+        -- overview: el submap hyprexpo tiene un catchall que se come las teclas,
+        -- así que el overlay no puede convivir con la grilla abierta (no cerraría
+        -- con Escape ni andarían sus atajos).
         -- El bind por nombre solo no quedaba registrado en el submap; por keycode
         -- (code:107 = Print/SysRq) si.
-        hl.bind("Print", function() hl.exec_cmd("~/.local/bin/shot full") end)
-        hl.bind("code:107", function() hl.exec_cmd("~/.local/bin/shot full") end)
+        hl.bind("Print", function() hl.exec_cmd("~/.local/bin/grid-shot") end)
+        hl.bind("code:107", function() hl.exec_cmd("~/.local/bin/grid-shot") end)
         hl.bind("SHIFT + Print", capture_and_close("~/.local/bin/capture-menu record"))
         hl.bind("CTRL + Print", capture_and_close("~/.local/bin/shot -s"))
         hl.bind("CTRL + SHIFT + Print", capture_and_close("~/.local/bin/shot -s full"))
