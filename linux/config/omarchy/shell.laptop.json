@@ -52,6 +52,9 @@
         {
           "id": "eztvn.cpu-heatmap",
           "rows": 2
+        },
+        {
+          "id": "omarchy-menu-omni"
         }
       ],
       "right": [
