@@ -70,24 +70,21 @@ local style = {
     edge_passthrough = 2,
     gaps_in = 16,
     gaps_out = 22,
-    -- Marco SOLO para la selección: el tile actual y el que vas a caer llevan
-    -- borde; el resto no. 3px porque con 2 el espacio actual se perdía contra
-    -- el wallpaper (18/11: "casi no logro apreciar dónde estoy").
-    border_width = 3,
-    -- Esquinas rectas: la grilla se lee como pestanas de workspace, no como
+    -- UN SOLO marco: el del tile al que vas a caer. Antes el espacio actual y
+    -- el seleccionado llevaban los dos el mismo naranja de 3 px, así que dos
+    -- tiles vecinos se cruzaban en el borde y el marco del anterior quedaba
+    -- dando vueltas cuando la selección se movía (reporte del usuario,
+    -- 28/11). Ahora el actual no lleva marco y el hover tampoco: lo que marca
+    -- la selección es el outline fino + el tamaño + la etiqueta naranja.
+    border_width = 2,
+    border_current = "rgba(00000000)",
+    border_hover = "rgba(00000000)",
+    border_focus = "rgba(ff8a00ff)",
+    bg_col = theme.color("darker_background", "#0e160e"),
+    border_default = "rgba(00000000)",
+    -- Esquinas rectas: la grilla se lee como pestañas de workspace, no como
     -- tarjetas redondeadas (0 = sin radio en el modo plano y en el borde).
     tile_rounding = 0,
-    bg_col = theme.color("darker_background", "#0e160e"),
-    -- UN SOLO color de outline: naranja pleno para el espacio actual y para el
-    -- que vas a caer. Con dos colores (blanco/crema) el blanco no se notaba
-    -- contra el wallpaper y encima el borde de foco tapaba al del actual al
-    -- abrir la grilla, así que no se veía adónde ibas. El color no distingue
-    -- "dónde estoy" de "dónde voy": lo que marca el destino es que el outline
-    -- se mueve con la navegación.
-    border_current = "rgba(ff8a00ff)",
-    border_focus = "rgba(ff8a00ff)",
-    border_hover = "rgba(ffffff40)",
-    border_default = "rgba(00000000)",
     -- UN SOLO WALLPAPER para desktop y overview: el plugin pinta su backdrop con
     -- la MISMA imagen canonica (o el frame del wallpaper de video). Se uso
     -- background_transparent = 1 (capa BACKGROUND real del compositor) pero hoy la
@@ -111,11 +108,12 @@ local style = {
     threed_fisheye_pow = 2,
     glass_glow_enable = 0,
     glass_glow = 0.7,
-    -- Selección: el tile al que vas a caer (joystick/teclado) crece 9% con una
-    -- animación corta; el que tiene el puntero crece apenas 4%. Vale igual en
-    -- plano y en 3D (no es una clave del bloque 3D).
-    hover_scale = 1.04,
-    focus_scale = 1.09,
+    -- Selección: sin marco en el espacio actual, la señal principal pasa a ser
+    -- el TAMAÑO. El tile al que vas a caer crece 14% con una animación corta;
+    -- el que tiene el puntero crece apenas 3%. Vale igual en plano y en 3D (no
+    -- es una clave del bloque 3D).
+    hover_scale = 1.03,
+    focus_scale = 1.14,
     slide_enable = 0,
     slide_amount = 0.16,
 }
