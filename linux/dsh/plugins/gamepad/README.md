@@ -40,12 +40,16 @@ registra/abre ese workspace. Antes de actuar espera 120 ms: si en ese tiempo
 también se apretó Select (−), no hace nada, porque **− + + a la vez abre el
 lanzador de Omarchy** (ese acorde lo resuelve el motor).
 
-Al cambiar de sesión (L/R) se recorre esta cola, **sin repetir**: R va marcando
-las sesiones visitadas (por grupo) y salta siempre a la primera que falta, así
-con cinco agentes trabajando los recorre a los cinco antes de volver al inicio.
-Cuando una sesión cambia de grupo (termina, o le llega una pregunta) vuelve a
-ser visitable. **L vuelve atrás por el historial de visitas**, no a la última
-de la cola.
+Al cambiar de sesión (L/R) se recorre esta cola, **sin repetir y solo con las
+activas** (preguntas, verdes y trabajando; las inactivas quedan fuera y se
+abren a mano): R va marcando las sesiones visitadas (por grupo) y salta siempre
+a la primera que falta, así con cinco agentes trabajando los recorre a los
+cinco antes de volver al inicio. Cuando una sesión cambia de grupo (termina, o
+le llega una pregunta) vuelve a ser visitable. **L vuelve atrás por el
+historial de visitas**, no a la última de la cola.
+
+Sin foco en la pestaña el plugin no manda nada: si el lanzador o otra ventana
+quedan encima, el mando no actúa acá detrás.
 
 1. las que esperan una respuesta (pregunta o aprobación),
 2. las que terminaron y todavía no abriste (el punto verde),
