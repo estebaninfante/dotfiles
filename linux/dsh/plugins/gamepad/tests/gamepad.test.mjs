@@ -188,31 +188,34 @@ test("mantener el D-pad repite con throttle de 140 ms", () => {
   harness.cleanup();
 });
 
-test("B/X/Y emiten sus teclas y A queda para el clic del motor", () => {
+test("B y X emiten sus teclas; A e Y quedan para el motor", () => {
   const harness = createHarness();
   mount(harness);
 
-  for (const index of [1, 2, 3]) press(harness, index);
+  for (const index of [1, 2]) press(harness, index);
   press(harness, 0);
+  press(harness, 3);
   tick(harness, 0);
 
   const keys = harness.events.map((event) => `${event.type}:${event.key}${event.shiftKey ? "+shift" : ""}`);
   assert.deepEqual(keys, [
     "keydown:Escape",
     "keydown:Backspace",
-    "keydown:Tab",
   ]);
   harness.cleanup();
 });
 
-test("R3 manda Enter", () => {
+test("L3 manda Tab y R3 manda Enter", () => {
   const harness = createHarness();
   mount(harness);
 
-  press(harness, 11);
+  press(harness, 10);
   tick(harness, 0);
+  press(harness, 10, false);
+  press(harness, 11);
+  tick(harness, 100);
 
-  assert.equal(harness.events.at(-1).key, "Enter");
+  assert.deepEqual(harness.events.filter((event) => event.type === "keydown").map((event) => event.key), ["Tab", "Enter"]);
   harness.cleanup();
 });
 
@@ -243,19 +246,6 @@ test("L y R cambian de sesión con los servicios del arnés", () => {
   tick(harness, 200);
 
   assert.deepEqual(opened, ["b", "a"]);
-  harness.cleanup();
-});
-
-test("L3 crea una conversación nueva", () => {
-  const harness = createHarness();
-  let started = 0;
-  const uiWorkspace = { startSession: () => { started += 1; } };
-  mount(harness, undefined, { uiWorkspace });
-
-  press(harness, 10);
-  tick(harness, 0);
-
-  assert.equal(started, 1);
   harness.cleanup();
 });
 

@@ -55,14 +55,14 @@ window.__ModuleLoader__.load({
       0: null,
       1: { key: "Escape", code: "Escape" },
       2: { key: "Backspace", code: "Backspace" },
-      3: { key: "Tab", code: "Tab" },
+      3: null,
       4: { action: "previousSession" },
       5: { action: "nextSession" },
       6: { action: "previousWorkspace" },
       7: { action: "nextWorkspace" },
       8: null,
       9: { action: "focusComposer" },
-      10: { action: "newConversation" },
+      10: { key: "Tab", code: "Tab" },
       11: { key: "Enter", code: "Enter" },
     };
 
