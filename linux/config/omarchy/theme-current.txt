@@ -1,1 +1,1 @@
-vantablack
+catppuccin-latte
