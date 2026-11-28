@@ -113,6 +113,7 @@ timings+=("summon=$(now_us)")
 # sin dejar `done` (recarga o reinicio del shell), se aborta: si no, el lock
 # quedaría tomado 90 s y la próxima captura saldría muda.
 overlay_seen=0
+nudged=0
 tick=0
 for _ in $(seq 1 1800); do
     [[ -e $done_file ]] && break
@@ -143,6 +144,21 @@ for _ in $(seq 1 1800); do
     if (( tick % 5 == 0 )); then
         if hyprctl layers -j 2>/dev/null | grep -q '"namespace": *"capture-menu"'; then
             overlay_seen=1
+            # Con el puntero quieto, el overlay no recibe ningún motion hasta
+            # que movés el mouse o hacés clic (el crosshair queda clavado). Ya
+            # mapeada la capa, se le empuja un jiggle de 1 px: el primer motion
+            # es sintético y el crosshair arranca donde está el puntero.
+            if (( ! nudged )); then
+                nudged=1
+                pos=$(hyprctl cursorpos 2>/dev/null || true)
+                if [[ $pos =~ ^(-?[0-9]+),[[:space:]]*(-?[0-9]+)$ ]]; then
+                    npx=${BASH_REMATCH[1]}
+                    npy=${BASH_REMATCH[2]}
+                    hyprctl dispatch movecursor "$((npx + 1))" "$npy" >/dev/null 2>&1 || true
+                    sleep 0.01
+                    hyprctl dispatch movecursor "$npx" "$npy" >/dev/null 2>&1 || true
+                fi
+            fi
         elif ((overlay_seen)); then
             exit 0
         elif (( tick >= 40 )); then

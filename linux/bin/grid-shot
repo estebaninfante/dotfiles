@@ -44,5 +44,16 @@ fi
 # teclas del overlay (Escape, Ctrl+C, los atajos de la barra).
 hyprctl dispatch hyprexpo:expo close >/dev/null 2>&1 || true
 
+# El overlay NO puede mapearse mientras el overview todavía se está cerrando:
+# ahí el plugin tiene el puntero y el teclado tomados, la capa aparece sin foco
+# y el crosshair no sigue al mouse hasta el primer clic; peor, las teclas
+# (Escape) se van a la app de abajo y cancelan el dictado. Se espera a que el
+# submap vuelva a default y a que termine la animación de cierre.
+for _ in $(seq 1 80); do
+    [[ $(hyprctl submap 2>/dev/null) != "hyprexpo" ]] && break
+    sleep 0.01
+done
+sleep 0.12
+
 export CAPTURE_MENU_FRAME="$frame"
 exec ~/.local/bin/capture-menu image
