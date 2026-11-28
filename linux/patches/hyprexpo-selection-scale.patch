@@ -15,6 +15,55 @@ index 86cde73..30aaa35 100644
  inline constexpr int         HOVER_SELECT_ENABLE_DEFAULT         = 0;
  inline constexpr int         HOVER_SELECT_DELAY_DEFAULT          = 400;
  inline constexpr int         HOVER_SELECT_DELAY_MIN              = 0;
+diff --git a/HyprexpoLogic.cpp b/HyprexpoLogic.cpp
+index eb3c92d..5e775ec 100644
+--- a/HyprexpoLogic.cpp
++++ b/HyprexpoLogic.cpp
+@@ -504,8 +504,7 @@ int fallbackTokenToVisibleIndex(const std::string& token) {
+     return -1;
+ }
+ 
+-std::optional<SMoveVector> parseMoveDirection(const std::string& value) {
+-    std::string key;
++std::optional<SMoveVector> parseMoveDirection(const std::string& value) {    std::string key;
+     for (const char raw : value) {
+         if (raw == '-' || raw == '_' || std::isspace(static_cast<unsigned char>(raw)))
+             continue;
+@@ -559,6 +558,18 @@ static bool parseHexByte(const std::string& value, size_t index, int& out) {
+     return true;
+ }
+ 
++float approachScale(float current, float target, double dtSeconds) {
++    const double dt = std::clamp(dtSeconds, 0.0, 0.1);
++    if (dt <= 0.0)
++        return current;
++
++    const float alpha = 1.0f - std::exp(-(float)(dt / (double)HyprexpoConfig::TILE_SCALE_TAU_S));
++    const float next  = current + (target - current) * alpha;
++    if (std::abs(target - next) <= 0.0015f)
++        return target;
++    return next;
++}
++
+ bool parseHexRGBA8(const std::string& value, SColorRGBA& out) {
+     const std::string hex = trimString(value);
+     if (hex.size() != 8)
+diff --git a/HyprexpoLogic.hpp b/HyprexpoLogic.hpp
+index 5eb8ff6..e782511 100644
+--- a/HyprexpoLogic.hpp
++++ b/HyprexpoLogic.hpp
+@@ -219,6 +219,11 @@ struct SMoveVector {
+ };
+ std::optional<SMoveVector> parseMoveDirection(const std::string& value);
+ 
++// Un paso de la animacion de escala de un tile: acercamiento exponencial al
++// objetivo con tau fija (HyprexpoConfig::TILE_SCALE_TAU_S). No sobrepasa el
++// objetivo, avanza monotono y llega exacto cuando falta menos de 0.0015.
++float approachScale(float current, float target, double dtSeconds);
++
+ bool                     parseHexRGBA8(const std::string& value, SColorRGBA& out);
+ bool                     parseSolidColorSpec(const std::string& value, SColorRGBA& out);
+ SGradientSpec            parseGradientSpec(const std::string& value);
 diff --git a/Overview.hpp b/Overview.hpp
 index 18359ce..37b6ec2 100644
 --- a/Overview.hpp
@@ -39,7 +88,7 @@ index 18359ce..37b6ec2 100644
      // `workspace_method` ("<salida> first N" + columns x rows). Sirve para el
      // clic en el fondo: el hueco nuevo tiene que caer dentro del set del monitor
 diff --git a/OverviewRender.cpp b/OverviewRender.cpp
-index c943012..e96a3ce 100644
+index c943012..c2992ac 100644
 --- a/OverviewRender.cpp
 +++ b/OverviewRender.cpp
 @@ -3,8 +3,10 @@
@@ -53,7 +102,7 @@ index c943012..e96a3ce 100644
  #define private   public
  #define protected public
  #include <hyprland/src/Compositor.hpp>
-@@ -296,6 +298,51 @@ float COverview::topLayerFadeAlpha() const {
+@@ -296,6 +298,47 @@ float COverview::topLayerFadeAlpha() const {
      return (float)std::clamp(1.0 - openness * 3.0, 0.0, 1.0);
  }
  
@@ -76,7 +125,6 @@ index c943012..e96a3ce 100644
 +
 +    const float hoverTarget = std::clamp((float)**PHOVERSC, HyprexpoConfig::TILE_SCALE_MIN, HyprexpoConfig::TILE_SCALE_MAX);
 +    const float focusTarget = std::clamp((float)**PFOCUSSC, HyprexpoConfig::TILE_SCALE_MIN, HyprexpoConfig::TILE_SCALE_MAX);
-+    const float alpha       = 1.0f - std::exp(-dt / HyprexpoConfig::TILE_SCALE_TAU_S);
 +
 +    bool moving = false;
 +    for (size_t i = 0; i < tileScales.size(); ++i) {
@@ -86,11 +134,8 @@ index c943012..e96a3ce 100644
 +        else if ((int)i == hoveredID && (int)i != openedID)
 +            target = hoverTarget;
 +
-+        float& value = tileScales[i];
-+        value += (target - value) * alpha;
-+        if (std::abs(target - value) <= 0.0015f)
-+            value = target;
-+        else
++        tileScales[i] = Hyprexpo::approachScale(tileScales[i], target, dt);
++        if (tileScales[i] != target)
 +            moving = true;
 +    }
 +
@@ -105,7 +150,7 @@ index c943012..e96a3ce 100644
  void COverview::fullRender() {
      const auto MON = pMonitor.lock();
      if (!MON)
-@@ -306,6 +353,10 @@ void COverview::fullRender() {
+@@ -306,6 +349,10 @@ void COverview::fullRender() {
          onWorkspaceChange();
      }
  
@@ -116,7 +161,7 @@ index c943012..e96a3ce 100644
      Vector2D SIZE = size->value();
  
      const auto GAPSIZE = (closing ? (1.0 - size->getPercent()) : size->getPercent()) * GAP_WIDTH;
-@@ -351,7 +402,6 @@ void COverview::fullRender() {
+@@ -351,7 +398,6 @@ void COverview::fullRender() {
      static auto* const* P3FISHP = (Hyprlang::FLOAT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:threed_fisheye_pow")->getDataStaticPtr();
      static auto* const* PGLOWEN  = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:glass_glow_enable")->getDataStaticPtr();
      static auto* const* PGLOWINT = (Hyprlang::FLOAT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:glass_glow")->getDataStaticPtr();
@@ -124,7 +169,7 @@ index c943012..e96a3ce 100644
  
      static auto* const* PSLIDEEN  = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:slide_enable")->getDataStaticPtr();
      static auto* const* PSLIDEAMT = (Hyprlang::FLOAT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:slide_amount")->getDataStaticPtr();
-@@ -526,14 +576,17 @@ void COverview::fullRender() {
+@@ -526,14 +572,17 @@ void COverview::fullRender() {
                  continue;
              CBox texbox = tileBoxForIndex(id, SIZE, GAPSIZE, OUTER, true);
              texbox.scale(MON->m_scale).translate(pos->value() + slideOffset);
@@ -165,3 +210,41 @@ index 844a5bc..2155dc6 100644
      addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:hover_select_enable", "select the workspace under the pointer after a dwell instead of requiring a click", HyprexpoConfig::HOVER_SELECT_ENABLE_DEFAULT,
                                                           Config::Values::SIntValueOptions{.min = 0, .max = 1}));
      addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:hover_select_delay", "milliseconds the pointer must rest on a tile before hover-select triggers", HyprexpoConfig::HOVER_SELECT_DELAY_DEFAULT,
+diff --git a/tests/HyprexpoLogicTests.cpp b/tests/HyprexpoLogicTests.cpp
+index b117107..9ae6e83 100644
+--- a/tests/HyprexpoLogicTests.cpp
++++ b/tests/HyprexpoLogicTests.cpp
+@@ -1209,6 +1209,33 @@ int main() {
+         expect(PADDED && PADDED->dx == -1 && PADDED->dy == 1, "espacios alrededor no rompen la direccion");
+     }
+ 
++    // --- animacion de la escala de seleccion (10.0 -> 1.09) ---
++    {
++        const float target = 1.09f;
++        float       scale  = 1.0f;
++        float       prev   = scale;
++        int         steps  = 0;
++        bool        overshoot = false;
++        while (scale != target && steps < 600) {
++            scale = Hyprexpo::approachScale(scale, target, 1.0 / 60.0);
++            overshoot = overshoot || scale > target;
++            expect(scale >= prev, "la escala nunca retrocede mientras crece");
++            prev = scale;
++            ++steps;
++        }
++        expect(!overshoot, "la escala no sobrepasa el objetivo (sin rebote)");
++        expect(scale == target, "la escala llega exacta al objetivo");
++        expect(steps > 3 && steps < 60, "crece en ~150ms y no de un frame");
++
++        float shrink = target;
++        shrink       = Hyprexpo::approachScale(shrink, 1.0f, 1.0 / 60.0);
++        expect(shrink < target && shrink > 1.0f, "al soltar, el tile se encoge suave");
++
++        expect(Hyprexpo::approachScale(1.02f, target, 0.0) == 1.02f, "sin tiempo no hay avance");
++        const float CLAMPED = Hyprexpo::approachScale(1.0f, target, 5.0);
++        expect(CLAMPED <= target && CLAMPED > 1.0f, "un frame largo no rompe la animacion (dt acotado)");
++    }
++
+     if (failures != 0)
+         return 1;
+ 

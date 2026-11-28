@@ -33,10 +33,13 @@ y el loop de tiles usa esa escala; `PluginConfig`/`HyprexpoConfig` registran
 se pierde `updateTileScales`.
 
 **Verificado**: build del stack completo sobre el pin OK; `make canvas-test` y
-`HyprexpoLogicTests` en verde; `OverviewSourceTests` sigue con los **10 fallos
-preexistentes** (no se agregó ninguno); `.so` instalado con `focus_scale`.
-`hyprctl reload` OK y `configerrors` vacío (focus_scale se cablea recién cuando el
-`.so` nuevo esté cargado).
+`HyprexpoLogicTests` en verde — este último cubre el acercamiento exponencial:
+no sobrepasa el objetivo, avanza monótono, llega exacto en ~40 frames de 16 ms,
+se encoge suave al soltar y acota dt (un frame largo no rompe la animación).
+`OverviewSourceTests` sigue con los **10 fallos preexistentes** (no se agregó
+ninguno); `.so` instalado con `focus_scale`. `hyprctl reload` OK y
+`configerrors` vacío (focus_scale se cablea recién cuando el `.so` nuevo esté
+cargado).
 
 **Aplicar**: `.so` instalado, se carga al reiniciar Hyprland. `hover_scale` ya
 anda en la sesión viva (crecimiento sin animación hasta el reinicio).
