@@ -52,7 +52,7 @@ window.__ModuleLoader__.load({
     };
 
     const BUTTON_DEFAULTS = {
-      0: { key: "Enter", code: "Enter" },
+      0: null,
       1: { key: "Escape", code: "Escape" },
       2: { key: "Backspace", code: "Backspace" },
       3: { key: "Tab", code: "Tab" },
@@ -63,6 +63,7 @@ window.__ModuleLoader__.load({
       8: null,
       9: { action: "focusComposer" },
       10: { action: "newConversation" },
+      11: { key: "Enter", code: "Enter" },
     };
 
     /** keyCode/which para manejadores legacy; los navegadores modernos usan key. */

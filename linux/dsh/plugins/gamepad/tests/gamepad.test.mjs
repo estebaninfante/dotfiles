@@ -188,20 +188,31 @@ test("mantener el D-pad repite con throttle de 140 ms", () => {
   harness.cleanup();
 });
 
-test("A/B/X/Y emiten sus teclas", () => {
+test("B/X/Y emiten sus teclas y A queda para el clic del motor", () => {
   const harness = createHarness();
   mount(harness);
 
-  for (const index of [0, 1, 2, 3]) press(harness, index);
+  for (const index of [1, 2, 3]) press(harness, index);
+  press(harness, 0);
   tick(harness, 0);
 
   const keys = harness.events.map((event) => `${event.type}:${event.key}${event.shiftKey ? "+shift" : ""}`);
   assert.deepEqual(keys, [
-    "keydown:Enter",
     "keydown:Escape",
     "keydown:Backspace",
     "keydown:Tab",
   ]);
+  harness.cleanup();
+});
+
+test("R3 manda Enter", () => {
+  const harness = createHarness();
+  mount(harness);
+
+  press(harness, 11);
+  tick(harness, 0);
+
+  assert.equal(harness.events.at(-1).key, "Enter");
   harness.cleanup();
 });
 

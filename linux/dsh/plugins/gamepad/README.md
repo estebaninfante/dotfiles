@@ -14,7 +14,7 @@ manejadores de teclado que con un teclado físico.
 | Mando | Qué hace |
 | --- | --- |
 | D-pad 12/13/14/15 | `ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight` |
-| A (0) | `Enter` |
+| A (0) | **sin mapeo**: el motor lo usa para el clic del puntero |
 | B (1) | `Escape` |
 | X (2) | `Backspace` |
 | Y (3) | `Tab` |
@@ -25,6 +25,7 @@ manejadores de teclado que con un teclado físico.
 | Select / − (8) | **sin mapeo**: lo usa el motor para el dictado |
 | Start / + (9) | foco al compositor de DSH (solo fuera de un campo y sin diálogo/menú abierto) |
 | L3 (10) | conversación nueva |
+| R3 (11) | `Enter` |
 | Palanca izquierda | sin mapeo por defecto (`sticks: true` la vuelve a poner como flechas) |
 
 Las acciones de sesión y workspace no mandan teclas: usan los servicios del
