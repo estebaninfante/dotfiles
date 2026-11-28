@@ -25,7 +25,14 @@ esac
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/capture-menu"
 mkdir -p "$STATE_DIR"
 exec 9>"$STATE_DIR/lock"
-flock -n 9 || exit 0
+if ! flock -n 9; then
+    # Ya hay una captura abierta. Una segunda pulsación no cancela: pide una
+    # capa encima que congela la pantalla con el overlay visible, para sacarle
+    # una foto a la UI. Sólo se permite una capa (máximo 2).
+    [[ -e $STATE_DIR/stack-level-2 || -e $STATE_DIR/stack-request ]] && exit 0
+    : >"$STATE_DIR/stack-request"
+    exit 0
+fi
 
 # Las capturas se guardan para que el aviso pueda abrirlas en el explorador.
 [[ -f ~/.config/user-dirs.dirs ]] && source ~/.config/user-dirs.dirs
@@ -44,11 +51,15 @@ timings=("inicio=$t_start")
 # PPM en vez de PNG: no se comprime ni se descomprime, así el congelado no
 # espera el codificador. Qt lo lee nativo y el recorte posterior sale PNG.
 frame="$STATE_DIR/frame.ppm"
+frame_ui="$STATE_DIR/frame-ui.ppm"
 selection_file="$STATE_DIR/selection"
 done_file="$STATE_DIR/done"
 annotations_file="$STATE_DIR/annotations.json"
 draw_file="$STATE_DIR/annotations.mvg"
-rm -f "$frame" "$selection_file" "$done_file" "$annotations_file" "$draw_file" "$STATE_DIR/frame-drawn.png"
+stack_request="$STATE_DIR/stack-request"
+stack_level_file="$STATE_DIR/stack-level-2"
+rm -f "$frame" "$frame_ui" "$selection_file" "$done_file" "$annotations_file" "$draw_file" \
+    "$STATE_DIR/frame-drawn.png" "$stack_request" "$stack_level_file"
 
 # Detener una grabación en curso sin abrir el overlay: si no, la barra
 # quedaría filmada en el video.
@@ -101,6 +112,29 @@ tick=0
 for _ in $(seq 1 1800); do
     [[ -e $done_file ]] && break
     tick=$((tick + 1))
+
+    # Segunda capa: otro PrintScreen mientras el overlay está abierto. Se
+    # congela la pantalla tal como se ve (con la barra y el velo del overlay
+    # encima) y el plugin la muestra sin barras propias para elegir la zona.
+    if [[ -e $stack_request && ! -e $stack_level_file ]]; then
+        rm -f "$stack_request"
+        : >"$stack_level_file"
+        if [[ -n $mon_name ]]; then
+            grim -t ppm -o "$mon_name" "$frame_ui" 2>/dev/null
+        else
+            grim -t ppm "$frame_ui" 2>/dev/null
+        fi
+        if [[ -s $frame_ui ]]; then
+            frame="$frame_ui"
+            printf -v payload '{"selectionFile":"%s","doneFile":"%s","imagePath":"%s","defaultAction":"image","monitor":"%s","mode":"ui"}' \
+                "$selection_file" "$done_file" "$frame_ui" "$mon_name"
+            omarchy-shell shell summon eztvn.capture-menu "$payload" >/dev/null 2>&1
+            timings+=("ui_congelado=$(now_us)")
+        else
+            rm -f "$stack_level_file"
+        fi
+    fi
+
     if (( tick % 5 == 0 )); then
         if hyprctl layers -j 2>/dev/null | grep -q '"namespace": *"capture-menu"'; then
             overlay_seen=1

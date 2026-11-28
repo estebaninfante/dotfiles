@@ -15,8 +15,12 @@ import "Annotations.js" as Annotations
 // entera. La barra de arriba cambia entre captura y grabación y confirma.
 // Ctrl+C copia sin guardar archivo; Esc o clic derecho cancelan.
 //
-// Los trazos se mandan al script y se componen sobre el PNG congelado, así que
-// entran en la imagen guardada y en el portapapeles.
+// Un segundo PrintScreen con el overlay abierto apila una capa: el script
+// congela la pantalla tal como se ve y el plugin la muestra sin velo ni barras
+// propias, así se elige la zona de la UI y se guarda.
+//
+// Los trazos se mandan al script y se componen sobre la imagen congelada, así
+// que entran en la imagen guardada y en el portapapeles.
 Item {
   id: root
 
@@ -27,6 +31,8 @@ Item {
   property string intent: "image" // "image" | "video"
   // "area": elegir una zona con el mouse. "draw": dibujar sobre la pantalla.
   property string interaction: "area"
+  // Segunda capa: la imagen trae el overlay pintado; al soltar se guarda.
+  property bool uiMode: false
 
   property real dragX0: 0
   property real dragY0: 0
@@ -68,9 +74,9 @@ Item {
   }
 
   function open(payloadJson) {
-    console.log("[capture-menu] open", Date.now())
     var p = ({})
     try { p = JSON.parse(payloadJson || "{}") } catch (e) { p = ({}) }
+    root.uiMode = String(p.mode || "") === "ui"
     root.selectionFile = String(p.selectionFile || "")
     root.doneFile = String(p.doneFile || "")
     root.imagePath = String(p.imagePath || "")
@@ -257,7 +263,6 @@ Item {
     WlrLayershell.namespace: "capture-menu"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-    onVisibleChanged: if (visible) console.log("[capture-menu] visible", Date.now())
 
     // La pantalla congelada, tal como estaba antes de abrir el overlay.
     Image {
@@ -268,7 +273,6 @@ Item {
       asynchronous: false
       cache: false
       smooth: true
-      onStatusChanged: console.log("[capture-menu] frame", status, Date.now())
     }
 
     // El mismo velo en los dos modos: al pasar a dibujar se sigue viendo la
@@ -276,6 +280,7 @@ Item {
     CaptureSelection {
       anchors.fill: parent
       regionMode: !root.drawMode
+      scrim: !root.uiMode
       dragging: root.dragging
       selX: root.selX
       selY: root.selY
@@ -342,19 +347,21 @@ Item {
           root.dragX1 = x
           root.dragY1 = y
           root.dragging = false
+          // Soltar en la capa de UI guarda la zona elegida y cierra.
+          if (root.uiMode) root.finish(root.regionKey("region:"))
           // Grabar arranca al soltar; capturar espera confirmación.
-          if (root.intent === "video") root.finishVideoRegion()
+          else if (root.intent === "video") root.finishVideoRegion()
         }
         onClickAt: function(x, y) {
           annotations.closePicker()
-          root.captureWindow(x, y)
+          if (!root.uiMode) root.captureWindow(x, y)
         }
         onCancelled: root.finish(null)
         onConfirmed: root.confirmCapture()
       }
       CaptureAnnotations {
         id: annotations
-        visible: root.intent === "image"
+        visible: !root.uiMode && root.intent === "image"
         reveal: root.reveal
         drawMode: root.drawMode
         tool: root.drawTool
@@ -372,8 +379,9 @@ Item {
       }
 
       CaptureToolbar {
-        // Única barra de acciones; se oculta al arrastrar o dibujar.
-        visible: !root.dragging && !drawing.drawing
+        // Única barra de acciones; se oculta al arrastrar, al dibujar y en la
+        // capa de UI, donde la barra que importa ya está dentro de la imagen.
+        visible: !root.uiMode && !root.dragging && !drawing.drawing
         reveal: root.reveal
         intent: root.intent
         canConfirm: root.drawMode || root.selectionValid

@@ -18,6 +18,9 @@ Item {
   property real pointerY: -1
   // Lógico → píxeles del archivo (el PNG/MP4 sale a resolución física).
   property real pixelScale: 1
+  // En la capa de UI la imagen ya viene con el velo del overlay capturado:
+  // oscurecerla otra vez la dejaría ilegible.
+  property bool scrim: true
 
   // El recuadro se queda visible también en modo dibujar: es el límite de la
   // captura, así que hay que verlo mientras se traza. `regionMode` sólo
@@ -25,7 +28,7 @@ Item {
   readonly property bool hasSelection: selW >= 1 && selH >= 1
   readonly property bool showCrosshair: regionMode && !dragging &&
       pointerX >= 0 && pointerY >= 0 && pointerX <= width && pointerY <= height
-  readonly property color scrimColor: Util.alpha(Color.background, 0.55)
+  readonly property color scrimColor: Util.alpha(Color.background, root.scrim ? 0.55 : 0)
   readonly property color accentColor: Color.accent
 
   function clampWidth(value) {
