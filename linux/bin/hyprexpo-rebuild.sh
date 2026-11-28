@@ -56,6 +56,19 @@ git -C "$SRC" apply "$HERE/../patches/hyprexpo-canvas.patch"
 # y la grilla mueve en un solo paso a la celda diagonal, en vez del recorrido en
 # L (abajo y despues derecha) que obligaba a dos gestos.
 git -C "$SRC" apply "$HERE/../patches/hyprexpo-kb-diagonal.patch"
+# Septimo patch: seleccion animada. El tile al que vas a caer (joystick/teclado)
+# crece con una animacion corta y el que tiene el puntero crece apenas; asi la
+# seleccion se lee aunque el outline solo no alcance.
+git -C "$SRC" apply "$HERE/../patches/hyprexpo-selection-scale.patch"
+
+# Guard: la escala animada tiene que estar en el build (clave + update).
+if ! grep -q "plugin:hyprexpo:focus_scale" "$SRC/PluginConfig.cpp" \
+    || ! grep -q "COverview::updateTileScales" "$SRC/OverviewRender.cpp" \
+    || ! grep -q "updateTileScales();" "$SRC/OverviewRender.cpp"; then
+    echo "error: el patch perdio la escala animada de la seleccion" >&2
+    echo "       ver linux/patches/hyprexpo-selection-scale.patch y hyprexpo-changes.md" >&2
+    exit 1
+fi
 
 # Guard: las diagonales tienen que estar en el build (parser + dispatcher).
 if ! grep -q "parseMoveDirection" "$SRC/HyprexpoLogic.cpp" \

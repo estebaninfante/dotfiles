@@ -291,7 +291,7 @@ test("L y R cambian de sesión con los servicios del arnés", () => {
   tick(harness, 0);
   press(harness, 5, false);
   tick(harness, 140);
-  press(harness, 4);
+  press(harness, 5);
   tick(harness, 200);
 
   assert.deepEqual(opened, ["b", "a"]);

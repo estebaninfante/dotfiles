@@ -111,7 +111,11 @@ local style = {
     threed_fisheye_pow = 2,
     glass_glow_enable = 0,
     glass_glow = 0.7,
-    hover_scale = 1.05,
+    -- Selección: el tile al que vas a caer (joystick/teclado) crece 9% con una
+    -- animación corta; el que tiene el puntero crece apenas 4%. Vale igual en
+    -- plano y en 3D (no es una clave del bloque 3D).
+    hover_scale = 1.04,
+    focus_scale = 1.09,
     slide_enable = 0,
     slide_amount = 0.16,
 }
@@ -215,12 +219,18 @@ if hl.plugin.hyprexpo ~= nil then
         config.threed_fisheye_pow = style.threed_fisheye_pow
         config.glass_glow_enable = style.glass_glow_enable
         config.glass_glow = style.glass_glow
-        config.hover_scale = style.hover_scale
         config.hover_select_enable = style.hover_select_enable
         config.hover_select_delay = style.hover_select_delay
         config.edge_passthrough = style.edge_passthrough
         config.slide_enable = style.slide_enable
         config.slide_amount = style.slide_amount
+    end
+    -- Selección animada (vale en plano y en 3D): el tile al que vas a caer crece
+    -- focus_scale y el que tiene el puntero crece hover_scale. focus_scale es
+    -- clave nueva: se cablea sólo si el .so la conoce (si no, unknown-key).
+    config.hover_scale = style.hover_scale
+    if hl.get_config("plugin:hyprexpo:focus_scale") ~= nil then
+        config.focus_scale = style.focus_scale
     end
     if hl.get_config("plugin:hyprexpo:keep_layers") ~= nil then
         config.keep_layers = 1

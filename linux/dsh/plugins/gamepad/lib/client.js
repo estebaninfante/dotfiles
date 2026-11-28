@@ -350,10 +350,13 @@ window.__ModuleLoader__.load({
           return;
         }
         const ids = sessionQueue(state, archived);
-        if (ids.length < 2) return;
+        if (!ids.length) return;
+        // Prioridad absoluta: cada pulsación salta al primero de la cola que
+        // no sea el actual (preguntas, después verdes, después trabajando).
         const current = currentSession();
-        const from = current === undefined ? -1 : ids.indexOf(current);
-        const next = ids[(from + delta + ids.length) % ids.length];
+        const candidates = ids.filter((id) => id !== current);
+        if (!candidates.length) return;
+        const next = delta > 0 ? candidates[0] : candidates[candidates.length - 1];
         if (next !== undefined) workspace.openSession(next);
       };
       const moveWorkspace = (delta) => {

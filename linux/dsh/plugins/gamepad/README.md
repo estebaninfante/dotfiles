@@ -40,7 +40,10 @@ registra/abre ese workspace. Antes de actuar espera 120 ms: si en ese tiempo
 también se apretó Select (−), no hace nada, porque **− + + a la vez abre el
 lanzador de Omarchy** (ese acorde lo resuelve el motor).
 
-Al cambiar de sesión (L/R) se recorre esta cola:
+Al cambiar de sesión (L/R) se recorre esta cola, y **cada pulsación salta a la
+primera de la cola que no sea la sesión actual** (no avanza de a una por la
+lista): así R siempre te lleva primero a lo que espera respuesta, después a los
+puntos verdes, y solo cuando no queda nada de eso pasa a las que trabajan.
 
 1. las que esperan una respuesta (pregunta o aprobación),
 2. las que terminaron y todavía no abriste (el punto verde),

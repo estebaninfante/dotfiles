@@ -1,0 +1,167 @@
+diff --git a/HyprexpoConfig.hpp b/HyprexpoConfig.hpp
+index 86cde73..30aaa35 100644
+--- a/HyprexpoConfig.hpp
++++ b/HyprexpoConfig.hpp
+@@ -26,6 +26,12 @@ inline constexpr float       THREED_FISHEYE_POW_DEFAULT          = 2.0f;
+ inline constexpr int         GLASS_GLOW_ENABLE_DEFAULT          = 0;
+ inline constexpr float       GLASS_GLOW_DEFAULT                 = 0.6f;
+ inline constexpr float       HOVER_SCALE_DEFAULT                = 1.0f;
++// Escala del tile SELECCIONADO (joystick/teclado). Se anima: el tile crece
++// acercandose al objetivo, no salta. Apagado por defecto (1.0).
++inline constexpr float       FOCUS_SCALE_DEFAULT                = 1.0f;
++inline constexpr float       TILE_SCALE_MIN                     = 1.0f;
++inline constexpr float       TILE_SCALE_MAX                     = 1.35f;
++inline constexpr float       TILE_SCALE_TAU_S                   = 0.085f;
+ inline constexpr int         HOVER_SELECT_ENABLE_DEFAULT         = 0;
+ inline constexpr int         HOVER_SELECT_DELAY_DEFAULT          = 400;
+ inline constexpr int         HOVER_SELECT_DELAY_MIN              = 0;
+diff --git a/Overview.hpp b/Overview.hpp
+index 18359ce..37b6ec2 100644
+--- a/Overview.hpp
++++ b/Overview.hpp
+@@ -143,6 +143,7 @@ class COverview final : public IOverviewSession {
+     // Lienzo: asientos de la vista 3x3 desde el estado persistido, corrimiento
+     // al empujar el borde y asiento de los espacios que aparecen por fuera del
+     // set del monitor (agentes). Ver CanvasGrid.hpp.
++    void       updateTileScales();
+     void       canvasApplyViewport();
+     bool       canvasMoveFocus(int dx, int dy);
+     void       canvasSeatStragglers();
+@@ -171,6 +172,10 @@ class COverview final : public IOverviewSession {
+     bool                  canvasMode  = false;
+     bool                  reverseRows = false;
+     HyprexpoCanvas::SState canvas;
++    // Escala animada por tile (hover y seleccion). El render dibuja esta y no
++    // el objetivo seco: el tile crece/acompaña en ~85 ms en vez de saltar.
++    std::vector<float>     tileScales;
++    std::chrono::steady_clock::time_point lastScaleTick{};
+     // Ancla y tamaño del set de espacios de ESTE monitor tal como lo declara
+     // `workspace_method` ("<salida> first N" + columns x rows). Sirve para el
+     // clic en el fondo: el hueco nuevo tiene que caer dentro del set del monitor
+diff --git a/OverviewRender.cpp b/OverviewRender.cpp
+index c943012..e96a3ce 100644
+--- a/OverviewRender.cpp
++++ b/OverviewRender.cpp
+@@ -3,8 +3,10 @@
+ #include "OverviewInternal.hpp"
+ #include "OverviewCapture.hpp"
+ #include "Overview3D.hpp"
++#include "HyprexpoConfig.hpp"
+ #include "HyprexpoLogic.hpp"
+ #include "OverviewPassElement.hpp"
++#include <chrono>
+ #define private   public
+ #define protected public
+ #include <hyprland/src/Compositor.hpp>
+@@ -296,6 +298,51 @@ float COverview::topLayerFadeAlpha() const {
+     return (float)std::clamp(1.0 - openness * 3.0, 0.0, 1.0);
+ }
+ 
++// Escala animada de los tiles. El seleccionado (joystick/teclado) crece hacia
++// `focus_scale` y el que tiene el puntero hacia `hover_scale`; el espacio actual
++// no crece (ya tiene su outline). Aproximacion exponencial con tau ~85 ms: el
++// tile "respira" en vez de saltar. Si algo quedo en movimiento pide otro frame,
++// asi la animacion corre aunque el mouse no se mueva.
++void COverview::updateTileScales() {
++    static auto* const* PHOVERSC = (Hyprlang::FLOAT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:hover_scale")->getDataStaticPtr();
++    static auto* const* PFOCUSSC = (Hyprlang::FLOAT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:focus_scale")->getDataStaticPtr();
++
++    if (tileScales.size() != images.size())
++        tileScales.assign(images.size(), 1.0f);
++
++    const auto   NOW   = std::chrono::steady_clock::now();
++    const double rawDt = std::chrono::duration<double>(NOW - lastScaleTick).count();
++    lastScaleTick      = NOW;
++    const float dt = (float)std::clamp(rawDt, 0.0, 0.1);
++
++    const float hoverTarget = std::clamp((float)**PHOVERSC, HyprexpoConfig::TILE_SCALE_MIN, HyprexpoConfig::TILE_SCALE_MAX);
++    const float focusTarget = std::clamp((float)**PFOCUSSC, HyprexpoConfig::TILE_SCALE_MIN, HyprexpoConfig::TILE_SCALE_MAX);
++    const float alpha       = 1.0f - std::exp(-dt / HyprexpoConfig::TILE_SCALE_TAU_S);
++
++    bool moving = false;
++    for (size_t i = 0; i < tileScales.size(); ++i) {
++        float target = 1.0f;
++        if ((int)i == kbFocusID && (int)i != openedID)
++            target = focusTarget;
++        else if ((int)i == hoveredID && (int)i != openedID)
++            target = hoverTarget;
++
++        float& value = tileScales[i];
++        value += (target - value) * alpha;
++        if (std::abs(target - value) <= 0.0015f)
++            value = target;
++        else
++            moving = true;
++    }
++
++    if (moving) {
++        damage();
++        const auto MON = pMonitor.lock();
++        if (MON)
++            MON->scheduleFrame();
++    }
++}
++
+ void COverview::fullRender() {
+     const auto MON = pMonitor.lock();
+     if (!MON)
+@@ -306,6 +353,10 @@ void COverview::fullRender() {
+         onWorkspaceChange();
+     }
+ 
++    // Escala de seleccion/hover suavizada: se calcula una vez por frame y el
++    // render usa ese valor (no el objetivo seco).
++    updateTileScales();
++
+     Vector2D SIZE = size->value();
+ 
+     const auto GAPSIZE = (closing ? (1.0 - size->getPercent()) : size->getPercent()) * GAP_WIDTH;
+@@ -351,7 +402,6 @@ void COverview::fullRender() {
+     static auto* const* P3FISHP = (Hyprlang::FLOAT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:threed_fisheye_pow")->getDataStaticPtr();
+     static auto* const* PGLOWEN  = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:glass_glow_enable")->getDataStaticPtr();
+     static auto* const* PGLOWINT = (Hyprlang::FLOAT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:glass_glow")->getDataStaticPtr();
+-    static auto* const* PHOVERSC = (Hyprlang::FLOAT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:hover_scale")->getDataStaticPtr();
+ 
+     static auto* const* PSLIDEEN  = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:slide_enable")->getDataStaticPtr();
+     static auto* const* PSLIDEAMT = (Hyprlang::FLOAT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:slide_amount")->getDataStaticPtr();
+@@ -526,14 +576,17 @@ void COverview::fullRender() {
+                 continue;
+             CBox texbox = tileBoxForIndex(id, SIZE, GAPSIZE, OUTER, true);
+             texbox.scale(MON->m_scale).translate(pos->value() + slideOffset);
+-            // Hover lift: gently grow the hovered tile so the selector feels alive
+-            // (purely 2D, about the tile centre; keeps the shared bg untouched).
+-            const double hoverScale = (int)id == hoveredID ? std::max(1.0, (double)**PHOVERSC) : 1.0;
+-            if (hoverScale > 1.0) {
++            // Seleccion/hover animados: el tile crece un poco hacia su objetivo
++            // (plugin:hyprexpo:focus_scale / :hover_scale). Se dibuja la escala
++            // suavizada de este frame, no el objetivo seco, asi la seleccion
++            // "respira" en vez de saltar. El espacio actual no crece: ya tiene su
++            // outline naranja.
++            const double tileScale = (int)id < (int)tileScales.size() ? std::max(1.0, (double)tileScales[id]) : 1.0;
++            if (tileScale > 1.0) {
+                 const double cx = texbox.x + texbox.w * 0.5;
+                 const double cy = texbox.y + texbox.h * 0.5;
+-                texbox.w *= hoverScale;
+-                texbox.h *= hoverScale;
++                texbox.w *= tileScale;
++                texbox.h *= tileScale;
+                 texbox.x = cx - texbox.w * 0.5;
+                 texbox.y = cy - texbox.h * 0.5;
+             }
+diff --git a/PluginConfig.cpp b/PluginConfig.cpp
+index 844a5bc..2155dc6 100644
+--- a/PluginConfig.cpp
++++ b/PluginConfig.cpp
+@@ -89,6 +89,12 @@ void registerHyprexpoConfigValues() {
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:glass_glow_enable", "draw a neon bloom around 3D tiles/borders", HyprexpoConfig::GLASS_GLOW_ENABLE_DEFAULT));
+     addConfigValue(makeShared<Config::Values::CFloatValue>("plugin:hyprexpo:glass_glow", "neon bloom strength for 3D tiles (0 = off)", HyprexpoConfig::GLASS_GLOW_DEFAULT));
+     addConfigValue(makeShared<Config::Values::CFloatValue>("plugin:hyprexpo:hover_scale", "grow the hovered tile by this factor (1 = off)", HyprexpoConfig::HOVER_SCALE_DEFAULT));
++    // Escala del tile seleccionado con joystick/teclado, animada. Es lo que hace
++    // evidente adonde vas a caer cuando el borde solo no alcanza.
++    addConfigValue(makeShared<Config::Values::CFloatValue>("plugin:hyprexpo:focus_scale",
++                                                           "grow the focused (selected) tile by this factor, animated (1 = off)",
++                                                           HyprexpoConfig::FOCUS_SCALE_DEFAULT,
++                                                           Config::Values::SFloatValueOptions{.min = HyprexpoConfig::TILE_SCALE_MIN, .max = HyprexpoConfig::TILE_SCALE_MAX}));
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:hover_select_enable", "select the workspace under the pointer after a dwell instead of requiring a click", HyprexpoConfig::HOVER_SELECT_ENABLE_DEFAULT,
+                                                          Config::Values::SIntValueOptions{.min = 0, .max = 1}));
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:hover_select_delay", "milliseconds the pointer must rest on a tile before hover-select triggers", HyprexpoConfig::HOVER_SELECT_DELAY_DEFAULT,
