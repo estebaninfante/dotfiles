@@ -60,8 +60,9 @@ window.__ModuleLoader__.load({
       5: { action: "nextSession" },
       6: { action: "previousWorkspace" },
       7: { action: "nextWorkspace" },
-      8: { action: "newConversation" },
+      8: null,
       9: { action: "focusComposer" },
+      10: { action: "newConversation" },
     };
 
     /** keyCode/which para manejadores legacy; los navegadores modernos usan key. */
@@ -77,7 +78,7 @@ window.__ModuleLoader__.load({
       Slash: 191,
     };
 
-    const DEFAULTS = { deadzone: 0.35, repeatMs: 140, sticks: true };
+    const DEFAULTS = { deadzone: 0.35, repeatMs: 140, sticks: false };
 
     /** Capas que ya tienen el teclado: no les robamos el foco. */
     const FOREGROUND = '[role="dialog"][aria-modal="true"], [role="menu"]';

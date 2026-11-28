@@ -276,7 +276,7 @@ test("Start no roba el foco si se está tipeando en un input", () => {
 
 test("la palanca respeta la deadzone y solo responde pasado 0.35", () => {
   const harness = createHarness();
-  mount(harness);
+  mount(harness, { sticks: true });
 
   harness.pad.axes = [0, -0.2, 0, 0];
   tick(harness, 0);
