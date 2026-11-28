@@ -70,22 +70,19 @@ local style = {
     edge_passthrough = 2,
     gaps_in = 16,
     gaps_out = 22,
-    -- Sin outline alrededor de las miniaturas (pedido del dueño, 2026-11-28).
-    -- En el fork el outline de cada tile es SOLO este borde: `drawBorderForID`
-    -- (OverviewRender.cpp) vuelve sin dibujar cuando el ancho es <= 0, así que
-    -- con 0 no queda ningún marco (ni el del tile actual, ni hover, ni focus).
-    -- Los `border_color*` de abajo quedan como estaban: con ancho 0 no se usan,
-    -- así revertir es cambiar este 0 por 2. No toca los bordes de las ventanas
-    -- normales ni el foco de Hyprland: eso es `general:border_size`, otra clave.
-    border_width = 0,
+    -- Marco SOLO para la selección: el tile actual y el que va a caer llevan
+    -- borde; el resto no, para no volver a la grilla enmarcada. Sin esto, al
+    -- navegar la grilla con el mando no se ve dónde estás ni adónde vas
+    -- (drawBorderForID sale sin dibujar con ancho 0).
+    border_width = 2,
     -- Esquinas rectas: la grilla se lee como pestanas de workspace, no como
     -- tarjetas redondeadas (0 = sin radio en el modo plano y en el borde).
     tile_rounding = 0,
     bg_col = theme.color("darker_background", "#0e160e"),
-    border_current = "rgba(ffffff60)",
-    border_focus = "rgba(ffe9a9e6)",
-    border_hover = "rgba(ffffff35)",
-    border_default = "rgba(ffffff26)",
+    border_current = "rgba(ffffff8c)",
+    border_focus = "rgba(ffe9a9ff)",
+    border_hover = "rgba(ffffff40)",
+    border_default = "rgba(00000000)",
     -- UN SOLO WALLPAPER para desktop y overview: el plugin pinta su backdrop con
     -- la MISMA imagen canonica (o el frame del wallpaper de video). Se uso
     -- background_transparent = 1 (capa BACKGROUND real del compositor) pero hoy la
