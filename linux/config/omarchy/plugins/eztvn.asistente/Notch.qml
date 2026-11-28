@@ -13,110 +13,16 @@ import qs.Commons
 // por ~/.local/state/asistente/nivel.txt (12 Hz, sólo mientras escucha; en ahorro extremo queda en 0).
 // Las animaciones sólo corren mientras el notch está a la vista y nunca en
 // ahorro extremo (`ahorro: true`), para no gastar batería.
-//
-// Tareas delegadas: lee ~/.local/state/asistente/tareas.json (inotify, sin
-// sondeo). Mientras haya tareas en curso o resultados sin mirar, queda una
-// píldora compacta; un clic (o `omarchy-shell asistente tareas`) despliega la
-// lista con su estado y resultado.
 Item {
   id: root
 
   property string estado: "dormido"
   property string texto: ""
-  property int tareas: 0
   property bool ahorro: false
   property real nivel: 0            // 0..1: nivel del micrófono mientras escucha
 
-  // ---------- tareas delegadas ----------
-  readonly property string archivoTareas: Quickshell.env("HOME") + "/.local/state/asistente/tareas.json"
-  property var lista: []
-  property int vistas: -1          // mayor # de tarea terminada que ya miraste
-  property bool abierto: false
-  property int abiertaN: -1        // tarea con el resultado desplegado
-  property int mayorN: -1          // la tarea más nueva vista: si llega otra, la lista se asoma
-  property bool asomando: false    // la lista se abrió sola por una tarea nueva (se cierra sola)
-  property real ahora: Date.now() / 1000
-  readonly property int activas: {
-    var c = 0
-    for (var i = 0; i < lista.length; i++) if (lista[i].estado === "en cola" || lista[i].estado === "corriendo") c++
-    return Math.max(c, root.tareas)
-  }
-  readonly property int nuevas: {
-    var c = 0
-    for (var i = 0; i < lista.length; i++) if ((lista[i].estado === "lista" || lista[i].estado === "error") && lista[i].n > vistas) c++
-    return c
-  }
-  readonly property string resumen: {
-    var partes = []
-    if (activas > 0) partes.push(activas + (activas === 1 ? " tarea en curso" : " tareas en curso"))
-    if (nuevas > 0) partes.push(nuevas + (nuevas === 1 ? " lista ✓" : " listas ✓"))
-    return partes.join(" · ")
-  }
-  // La lista muestra solo lo que importa ahora: en curso o terminadas hace menos de 10 min, máximo 3
-  // (con 8 y su resultado, crecía hacia abajo hasta tapar media pantalla). Sin nada reciente, la última.
-  readonly property var visibles: {
-    var r = []
-    for (var i = 0; i < lista.length; i++) {
-      var t = lista[i]
-      if (t.estado === "en cola" || t.estado === "corriendo" || root.ahora - (t.fin || t.creada) < 600) r.push(t)
-    }
-    if (r.length === 0 && lista.length > 0) r = [lista[0]]
-    return r.slice(0, 3)
-  }
-  // despierto, la píldora también dice cuántas tareas siguen andando
-  readonly property string insignia: compacto ? resumen : (activas > 0 ? "◐ " + activas : "")
-
-  function cargarTareas(texto) {
-    try {
-      var d = JSON.parse(texto || "{}")
-      var t = (d.tareas || []).slice().reverse()   // más recientes arriba
-      if (root.vistas < 0) {                        // al arrancar, lo viejo ya cuenta como visto
-        var m = 0
-        for (var i = 0; i < t.length; i++) if (t[i].estado === "lista" || t[i].estado === "error") m = Math.max(m, t[i].n)
-        root.vistas = m
-      }
-      root.lista = t
-      var mayor = t.length ? t[0].n : 0
-      // una tarea recién pedida: la lista se asoma unos segundos para que veas que quedó andando
-      if (root.mayorN >= 0 && mayor > root.mayorN && !root.abierto) {
-        root.abierto = true; root.asomando = true; root.ahora = Date.now() / 1000; asomo.restart()
-      }
-      root.mayorN = mayor
-    } catch (e) {}
-    root.actualizarReveal()
-  }
-
-  function marcarVistas() {
-    var m = root.vistas
-    for (var i = 0; i < lista.length; i++) if (lista[i].estado === "lista" || lista[i].estado === "error") m = Math.max(m, lista[i].n)
-    root.vistas = m
-  }
-
-  function alternarLista() {
-    root.abierto = root.asomando ? true : !root.abierto
-    root.asomando = false
-    if (root.abierto) { root.marcarVistas(); root.ahora = Date.now() / 1000; cierre.restart() }
-    root.actualizarReveal()
-    return root.abierto ? "abierta" : "cerrada"
-  }
-
   function actualizarReveal() {
-    root.reveal = (root.activo || root.activas > 0 || root.nuevas > 0 || root.abierto) ? 1 : 0
-  }
-
-  function hace(seg) {
-    seg = Math.max(0, Math.round(seg))
-    if (seg < 60) return seg + " s"
-    if (seg < 3600) return Math.round(seg / 60) + " min"
-    return Math.round(seg / 3600) + " h"
-  }
-
-  FileView {
-    path: root.archivoTareas
-    watchChanges: true
-    printErrors: false
-    onLoaded: root.cargarTareas(text())
-    onFileChanged: reload()
+    root.reveal = root.activo ? 1 : 0
   }
 
   readonly property string archivoNivel: Quickshell.env("HOME") + "/.local/state/asistente/nivel.txt"
@@ -127,10 +33,6 @@ Item {
     onLoaded: root.leerNivel(text())
     onFileChanged: reload()
   }
-
-  Timer { id: reloj; interval: 1000; repeat: true; running: root.abierto; onTriggered: root.ahora = Date.now() / 1000 }
-  Timer { id: cierre; interval: 45000; onTriggered: { root.abierto = false; root.actualizarReveal() } }
-  Timer { id: asomo; interval: 8000; onTriggered: { if (root.asomando) { root.asomando = false; root.abierto = false; root.actualizarReveal() } } }
 
   readonly property bool activo: estado !== "dormido"
   readonly property bool compacto: !activo
@@ -161,8 +63,7 @@ Item {
   }
   readonly property bool conTexto: !compacto && etiqueta !== ""
   readonly property int anchoTexto: conTexto ? Math.min(Math.ceil(medida.advanceWidth), maxTexto) : 0
-  readonly property int anchoTareas: insignia !== "" ? Math.ceil(medidaTareas.advanceWidth) + gap : 0
-  readonly property int anchoTotal: pad * 2 + lado + (conBarras ? gap + anchoBarras : 0) + (conTexto ? gap + anchoTexto : 0) + anchoTareas + (compacto ? 0 : Style.space(6))
+  readonly property int anchoTotal: pad * 2 + lado + (conBarras ? gap + anchoBarras : 0) + (conTexto ? gap + anchoTexto : 0) + (compacto ? 0 : Style.space(6))
 
   property real reveal: 0
   readonly property real eased: Math.max(0, Math.min(1.05, reveal))
@@ -197,7 +98,6 @@ Item {
       var p = JSON.parse(json || "{}")
       root.estado = p.estado || "dormido"
       root.texto = (p.texto || "").replace(/\s+/g, " ").trim()
-      root.tareas = p.tareas || 0
       root.ahorro = !!p.ahorro
     } catch (e) {
       return "json inválido"
@@ -211,17 +111,15 @@ Item {
   Timer {
     id: vigia
     interval: 180000
-    onTriggered: { if (root.activo) root.aplicar('{"estado":"dormido","tareas":' + root.tareas + '}') }
+    onTriggered: { if (root.activo) root.aplicar('{"estado":"dormido"}') }
   }
 
   TextMetrics { id: medida; font.family: Style.font.family; font.pixelSize: Style.font.body; font.bold: true; text: root.etiqueta }
-  TextMetrics { id: medidaTareas; font.family: Style.font.family; font.pixelSize: Style.font.bodySmall; font.bold: true; text: root.insignia }
 
   IpcHandler {
     target: "asistente"
     function estado(json: string): string { return root.aplicar(json) }
     function ocultar(): string { return root.aplicar('{"estado":"dormido"}') }
-    function tareas(): string { return root.alternarLista() }
     function ping(): string { return "ok" }
   }
 
@@ -234,10 +132,9 @@ Item {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     exclusionMode: ExclusionMode.Ignore
-    // sólo la píldora y la lista reciben clics; el resto de la pantalla pasa de largo
+    // sólo la píldora recibe clics; el resto de la pantalla pasa de largo
     mask: Region {
       item: notch
-      Region { item: listaCard }
     }
 
     Item {
@@ -475,130 +372,6 @@ Item {
           color: root.estado === "escuchando" && root.texto === "" ? Qt.rgba(1, 1, 1, 0.6) : "#ffffff"
           elide: Text.ElideLeft
           maximumLineCount: 1
-        }
-
-        // tareas delegadas (dormido: resumen; despierto: cuántas siguen)
-        Text {
-          visible: root.insignia !== ""
-          anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          text: root.insignia
-          font: medidaTareas.font
-          color: root.nuevas > 0 ? "#7dffb3" : Qt.rgba(1, 1, 1, 0.75)
-        }
-      }
-
-      MouseArea {
-        anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.alternarLista()
-      }
-    }
-
-    // ---------------- lista de tareas ----------------
-    Rectangle {
-      id: listaCard
-      visible: root.abierto
-      anchors.horizontalCenter: parent.horizontalCenter
-      anchors.top: notch.bottom
-      anchors.topMargin: Style.space(8)
-      width: Style.space(460)
-      height: visible ? columna.implicitHeight + Style.space(24) : 0
-      radius: Style.space(18)
-      color: "#000000"
-      border.width: 1
-      border.color: Qt.rgba(1, 1, 1, 0.08)
-
-      MouseArea { anchors.fill: parent; onClicked: cierre.restart() }
-
-      Column {
-        id: columna
-        x: Style.space(14); y: Style.space(12)
-        width: parent.width - Style.space(28)
-        spacing: Style.space(10)
-
-        Text {
-          textFormat: Text.PlainText
-          text: root.lista.length === 0 ? "Sin tareas delegadas todavía" : "Tareas de Orión"
-          font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
-          color: Qt.rgba(1, 1, 1, 0.5)
-        }
-
-        Repeater {
-          model: root.visibles
-          delegate: Item {
-            required property var modelData
-            readonly property var t: modelData
-            readonly property bool desplegada: root.abiertaN === t.n
-            width: columna.width
-            height: fila.implicitHeight
-
-            Column {
-              id: fila
-              width: parent.width
-              spacing: Style.space(3)
-
-              Row {
-                width: parent.width
-                spacing: Style.space(8)
-                Text {
-                  id: icono
-                  textFormat: Text.PlainText
-                  text: t.estado === "en cola" ? "◷" : t.estado === "corriendo" ? "◐" : t.estado === "lista" ? "✓" : "✕"
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.body
-                  font.bold: true
-                  color: t.estado === "lista" ? "#7dffb3" : t.estado === "error" ? "#ff7a7a" : t.estado === "corriendo" ? "#b28cff" : Qt.rgba(1, 1, 1, 0.5)
-                  RotationAnimation on rotation {
-                    running: t.estado === "corriendo" && root.abierto && !root.ahorro
-                    from: 0; to: 360; duration: 1200; loops: Animation.Infinite
-                  }
-                }
-                Text {
-                  width: parent.width - icono.width - tiempo.width - Style.space(16)
-                  textFormat: Text.PlainText
-                  text: "#" + t.n + "  " + t.tarea
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.body
-                  font.bold: true
-                  color: "#ffffff"
-                  elide: Text.ElideRight
-                  maximumLineCount: 1
-                }
-                Text {
-                  id: tiempo
-                  textFormat: Text.PlainText
-                  text: t.estado === "en cola" ? "en cola"
-                      : t.estado === "corriendo" ? root.hace(root.ahora - t.inicio)
-                      : "hace " + root.hace(root.ahora - (t.fin || t.creada))
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.bodySmall
-                  color: Qt.rgba(1, 1, 1, 0.5)
-                }
-              }
-
-              Text {
-                visible: t.resultado !== ""
-                x: icono.width + Style.space(8)
-                width: parent.width - x
-                textFormat: Text.PlainText
-                text: t.resultado
-                wrapMode: Text.Wrap
-                maximumLineCount: desplegada ? 40 : 2
-                elide: Text.ElideRight
-                font.family: Style.font.family
-                font.pixelSize: Style.font.bodySmall
-                color: t.estado === "error" ? "#ffb3b3" : Qt.rgba(1, 1, 1, 0.72)
-              }
-            }
-
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: { root.abiertaN = desplegada ? -1 : t.n; cierre.restart() }
-            }
-          }
         }
       }
     }
