@@ -82,13 +82,9 @@ if [[ ! -s $frame ]]; then
 fi
 timings+=("congelado=$(now_us)")
 
-payload=$(jq -cn \
-    --arg selectionFile "$selection_file" \
-    --arg doneFile "$done_file" \
-    --arg imagePath "$frame" \
-    --arg defaultAction "$default_action" \
-    --arg monitor "$mon_name" \
-    '{selectionFile: $selectionFile, doneFile: $doneFile, imagePath: $imagePath, defaultAction: $defaultAction, monitor: $monitor}')
+# Payload sin jq: un fork menos antes de que el overlay pueda abrirse.
+printf -v payload '{"selectionFile":"%s","doneFile":"%s","imagePath":"%s","defaultAction":"%s","monitor":"%s"}' \
+    "$selection_file" "$done_file" "$frame" "$default_action" "$mon_name"
 
 if ! omarchy-shell shell summon eztvn.capture-menu "$payload" >/dev/null 2>&1; then
     nofd notify -u critical -g "󰅚" --app-name capture-menu \
