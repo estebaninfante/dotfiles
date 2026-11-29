@@ -1,5 +1,32 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-11-28i — el lienzo sólo se expande con necesidad
+
+**Motivo**: al abrir el compu la grilla ya estaba en el 52 y el bloque 1..9
+quedaba a tres celdas; caminar sobre celdas vacías dejaba llegar a espacios que
+el usuario nunca necesitó. La regla que pidió: del 5 al 6 se puede aunque el 6
+esté vacío; del 6 vacío no se pasa a la celda de al lado.
+
+**Regla** (`COverview::canvasMoveFocus`, `hyprexpo-canvas.patch`):
+
+- moverse dentro del set base (1..9 en la interna, 28..36 en la externa) siempre
+  se puede, tenga o no ventanas el espacio;
+- para salir del set base hacia una celda del lienzo (nueva o planeada) el
+  espacio del que se sale tiene que tener ventanas;
+- para seguir expandiendo desde una celda del lienzo, esa celda también tiene
+  que tener ventanas;
+- si no se cumple, la grilla no se mueve: no corre la vista ni se planea celda.
+
+**Implementación**: bloque nuevo en `canvasMoveFocus` antes del push de la vista;
+`hyprexpo-rebuild.sh` falla si el patch pierde la regla ("Regla del dueno: el
+lienzo parte de los 9"). Sin claves nuevas: el gating es siempre activo.
+
+**Verificado**: `hyprexpo-rebuild.sh` aplica el stack, compila e instala;
+`make canvas-test` pasa ("all assertions passed"). El `.so` se aplica al
+reiniciar Hyprland.
+
+**Revertir**: quitar el bloque marcado "Regla del dueno" en el patch.
+
 ## Cambio 2026-11-28h — cruceta = ventanas del espacio, L/R = espacios, y mover ventana
 
 **Motivo**: la cruceta no hacía nada con la grilla abierta (la ventana enfocada
