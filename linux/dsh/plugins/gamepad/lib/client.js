@@ -44,6 +44,9 @@ window.__ModuleLoader__.load({
       right: { key: "ArrowRight", code: "ArrowRight" },
     };
 
+    /** El rutero del escritorio publica acá quién tiene el mando ahora. */
+    const OWNER_URL = "http://127.0.0.1:8971/owner";
+
     const DPAD_DEFAULTS = {
       12: ARROW.up,
       13: ARROW.down,
@@ -307,6 +310,29 @@ window.__ModuleLoader__.load({
       const held = new Map();
       let rafId = 0;
       let stopped = false;
+      /**
+       * Quién tiene el mando: lo publica el rutero del escritorio
+       * (launcher-mando) en 127.0.0.1. Con el lanzador abierto la GUI cede:
+       * sin esto, el mismo L/R cambiaba de sesión acá y de pestaña en el
+       * lanzador, y Start abría una sesión detrás. Si el rutero no contesta,
+       * la GUI sigue como siempre: no depende de él.
+       */
+      let yielded = false;
+      let ownerTimer = 0;
+      const askOwner = async () => {
+        if (typeof win.fetch !== "function") return;
+        try {
+          const response = await win.fetch(OWNER_URL, { cache: "no-store" });
+          if (!response || !response.ok) {
+            yielded = false;
+            return;
+          }
+          const data = await response.json();
+          yielded = Boolean(data) && data.owner === "launcher";
+        } catch (error) {
+          yielded = false;
+        }
+      };
 
       const releaseAll = () => {
         for (const record of held.values()) {
@@ -499,9 +525,10 @@ window.__ModuleLoader__.load({
         rafId = win.requestAnimationFrame(frame);
 
         // Sin foco en esta pestaña no se manda nada: si hay otra ventana o el
-        // lanzador encima, el mando no debe actuar acá detrás.
+        // lanzador encima, el mando no debe actuar acá detrás. Y con el
+        // lanzador abierto el dueño es otro: los botones son suyos.
         const focused = typeof win.document?.hasFocus === "function" ? win.document.hasFocus() : true;
-        if (!focused) {
+        if (!focused || yielded) {
           releaseAll();
           return;
         }
@@ -531,10 +558,16 @@ window.__ModuleLoader__.load({
       ctx.effect(() => {
         win.addEventListener("gamepadconnected", onPadChange, true);
         win.addEventListener("gamepaddisconnected", onPadChange, true);
+        if (typeof win.setInterval === "function") {
+          ownerTimer = win.setInterval(() => { void askOwner(); }, 400);
+          void askOwner();
+        }
         rafId = win.requestAnimationFrame(frame);
         return () => {
           stopped = true;
           if (rafId) win.cancelAnimationFrame(rafId);
+          if (ownerTimer && typeof win.clearInterval === "function") win.clearInterval(ownerTimer);
+          ownerTimer = 0;
           win.removeEventListener("gamepadconnected", onPadChange, true);
           win.removeEventListener("gamepaddisconnected", onPadChange, true);
           releaseAll();

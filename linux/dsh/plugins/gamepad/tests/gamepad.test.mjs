@@ -37,7 +37,7 @@ globalThis.window = bootstrapWindow;
 globalThis.document = { activeElement: null };
 await import(new URL("../lib/client.js", import.meta.url).href);
 
-function createHarness({ tagName = "BODY" } = {}) {
+function createHarness({ tagName = "BODY", fetch: fetchImpl } = {}) {
   const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
   const pad = { connected: true, buttons, axes: [0, 0, 0, 0] };
   const events = [];
@@ -103,6 +103,11 @@ function createHarness({ tagName = "BODY" } = {}) {
     cancelAnimationFrame(id) {
       frames.delete(id);
     },
+    fetch: fetchImpl,
+    setInterval() {
+      return 0;
+    },
+    clearInterval() {},
   };
 
   return { window, pad, buttons, events, active, composer, listeners, frames };
@@ -530,4 +535,50 @@ test("al desmontar cancela el frame, quita listeners y suelta teclas", () => {
   assert.equal(harness.events.at(-1).type, "keyup");
   assert.equal(harness.frames.size, 0);
   assert.equal(harness.listeners.size, 0);
+});
+
+test("con el lanzador abierto la GUI cede los botones", async () => {
+  const harness = createHarness({
+    fetch: async () => ({ ok: true, json: async () => ({ owner: "launcher" }) }),
+  });
+  mount(harness);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  press(harness, 12);
+  press(harness, 4);
+  tick(harness, 0);
+  tick(harness, 16);
+
+  assert.equal(harness.events.length, 0, "el mando es del lanzador, no de la GUI");
+  harness.cleanup();
+});
+
+test("sin lanzador abierto la GUI sigue manejando el mando", async () => {
+  const harness = createHarness({
+    fetch: async () => ({ ok: true, json: async () => ({ owner: "free" }) }),
+  });
+  mount(harness);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  press(harness, 12);
+  tick(harness, 0);
+
+  assert.equal(harness.events.length, 1, "el D-pad sigue siendo flecha");
+  harness.cleanup();
+});
+
+test("si el rutero no contesta, la GUI no se rompe", async () => {
+  const harness = createHarness({
+    fetch: async () => {
+      throw new Error("sin conexión");
+    },
+  });
+  mount(harness);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  press(harness, 12);
+  tick(harness, 0);
+
+  assert.equal(harness.events.length, 1, "la GUI no depende del rutero");
+  harness.cleanup();
 });

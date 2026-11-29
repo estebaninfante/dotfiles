@@ -1,0 +1,71 @@
+MIT License
+
+Omarchy Menu Omni (omarchy-menu-omni)
+Copyright (c) 2026 filippaldo (Omarchy Menu Omni modifications)
+
+This plugin includes work from the following MIT-licensed projects:
+
+- Omarchy: https://github.com/basecamp/omarchy
+  Original menu, shell integration and menu bar widget.
+- omarchy.dzhibas.menu: https://github.com/dzhibas/omarchy.dzhibas.menu
+  Fork providing the extended command menu and built-in answer utilities.
+- omarchy-find: https://github.com/jesseburlamaque/omarchy-find
+  File search and AI components adapted in FileSearch.js, ai/ and
+  tests/ai_unit_test.js.
+
+Omarchy Menu Omni modifications are provided under the MIT terms below.
+The inherited copyright notices and MIT terms are retained below.
+
+Omarchy and omarchy.dzhibas.menu notices
+--------------------------------------
+
+Copyright (c) David Heinemeier Hansson
+Copyright (c) 2026 Austin Karren (modifications)
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+---------------------------------------------------------------------
+
+FileSearch.js and everything under ai/ and tests/ai_unit_test.js are adapted
+from omarchy-find (https://github.com/jesseburlamaque/omarchy-find). Its
+license follows.
+
+MIT License
+
+Copyright (c) 2026 Jessé Burlamaque
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
