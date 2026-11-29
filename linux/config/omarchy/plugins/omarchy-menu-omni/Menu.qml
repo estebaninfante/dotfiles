@@ -293,20 +293,21 @@ Item {
   readonly property color pinnedBackground: Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.10)
   readonly property color pinnedBorder: Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.55)
 
-  // state.json "appUsage": what the Apps tab shows in its first row before
-  // anything is typed (Usage.js). The cursor lands there, so the likeliest app
-  // is one Enter away; the rest stays alphabetical and nothing is repeated.
-  // A predicted app is not removed from the list below it, it moves up.
+  // state.json "appUsage": what the Apps tab shows before anything is typed
+  // (Usage.js). The grid shows the apps that are actually used, most used
+  // first: the installed list is hundreds of entries and most of them are never
+  // opened, so they are not the task. Typing still searches all of them.
   property var appUsage: ({})
-  // The first row's slots: a full row of the grid, or the first four lines of
-  // the list, where one app takes a line.
+  // How many apps the unsearched grid offers: four rows of whatever the grid
+  // fits across, or a dozen lines in the list.
   readonly property int smartRowSize: root.appsView === "grid"
     ? Math.max(1, root.gridColumns) : 4
+  readonly property int usedLimit: root.smartRowSize * 4
 
   // One more use of an app, written under the same lock as the rest of the
   // state. Switching to an app that is already running counts as a use: that
   // is what was asked for, and otherwise the apps left open all day -- browser,
-  // terminal -- would never reach the first row.
+  // terminal -- would never reach the grid.
   function recordAppUse(appId) {
     var next = Usage.record(root.appUsage, appId, Date.now())
     if (!next || JSON.stringify(next) === JSON.stringify(root.appUsage)) return
@@ -314,11 +315,35 @@ Item {
     settingsStore.saveState("appUsage", next)
   }
 
-  // The rows with the predicted apps moved to the front in their predicted
-  // order (Usage.firstRow, tested under node). Every other row keeps the
-  // alphabetical order it came in with.
-  function smartFirst(rows) {
-    return Usage.firstRow(rows, root.appUsage, Date.now(), root.smartRowSize)
+  // The apps the grid offers with nothing typed: the ones with a use on record,
+  // most used first. With nothing on record the list comes back as it was, so a
+  // fresh install still shows something.
+  function usedApps(rows) {
+    return Usage.visible(rows, root.appUsage, Date.now(), root.usedLimit)
+  }
+
+  // First run: there is no history yet and a grid of installed apps is exactly
+  // what the owner does not want to see. It starts from what is open right now,
+  // which is what is being used today; the rest builds itself from launches.
+  // Sólo con el estado ya leído: si se siembra antes, la lectura de state.json
+  // que llega después pisa el historial con el que había en disco.
+  function seedUsage() {
+    if (!settingsStore.stateWritable) return
+    if (Object.keys(root.appUsage).length > 0) return
+    var windows = windowCtl.openWindows || []
+    var next = root.appUsage
+    var counted = ({})
+    for (var i = 0; i < windows.length; i++) {
+      var match = windowCtl.appForClass(windows[i].windowClass)
+      var id = match ? String(match.id || "").replace(/^apps\./, "") : ""
+      if (!id || counted[id]) continue
+      counted[id] = true
+      next = Usage.record(next, id, Date.now())
+    }
+    if (!next || JSON.stringify(next) === JSON.stringify(root.appUsage)) return
+    root.appUsage = next
+    settingsStore.saveState("appUsage", next)
+    console.info("omni-seed used=" + Object.keys(next).length + " wins=" + windows.length)
   }
 
   function stripPad(info) {
@@ -464,7 +489,12 @@ Item {
     root.altHeld = false
     root.ctrlHeld = false
     root.cheatOpen = false
-    if (opened) return
+    if (opened) {
+      // La grilla necesita historial desde la primera vez; si las ventanas aún
+      // no llegaron, la conexión de abajo vuelve a intentarlo.
+      root.seedUsage()
+      return
+    }
     root.perfRouteStart = 0
     root.rootShortcutReturnTab = ""
     if (root.launcherPositionMoved) {
@@ -487,6 +517,15 @@ Item {
     fileCtl.fileResults = []
     fileCtl.fileResultsKey = ""
     fileCtl.fileResultsScope = ""
+  }
+
+  // Los datos de ventanas llegan después de abrir (hyprctl): la siembra del
+  // historial espera a tenerlos.
+  Connections {
+    target: windowCtl
+    function onOpenWindowsChanged() {
+      if (root.opened) root.seedUsage()
+    }
   }
 
 
@@ -2388,6 +2427,14 @@ Item {
     return rows
   }
 
+  // La "tecla de lectura" de un evento (la flecha, aunque el layout la mueva):
+  // Util.readingKey existe en los shells nuevos y en este no, así que se usa
+  // cuando está y si no la propia tecla. Sin esta guarda, cada pulsación lanzaba
+  // un TypeError y abortaba el manejo de teclas antes de llegar a las flechas.
+  function readingKey(event) {
+    return typeof Util.readingKey === "function" ? Util.readingKey(event) : event.key
+  }
+
   // The Apps tab: every application, the likeliest first and the rest
   // alphabetical, or the matches for the query, best first. DesktopEntries can
   // reorder its values when an application starts, so the order is imposed
@@ -2410,7 +2457,7 @@ Item {
     })
     // Before anything is typed, the apps this machine is opened with take the
     // first row, where the cursor starts. A search keeps its own ranking.
-    return query ? rows : root.smartFirst(rows)
+    return query ? rows : root.usedApps(rows)
   }
 
   // All: nothing until something is typed, then the answers that computed
@@ -3737,38 +3784,48 @@ Item {
     color: "transparent"
     WlrLayershell.namespace: "omarchy-menu"
     WlrLayershell.layer: WlrLayer.Overlay
-    // The keyboard stays with the menu for as long as it is up: Exclusive,
-    // not the brief prime-then-OnDemand it used to do. OnDemand handed the
-    // keyboard back after 75 ms, and a window behind kept both the keyboard
-    // and the gamepad: a mando press moved the menu and the app under it at
-    // once (the DSH GUI reads the pad through the browser's Gamepad API,
-    // which needs the page focused). A full-screen overlay with the keyboard
-    // is also the honest state: this is what every key is for right now.
-    // Clicks outside the card still close the menu -- the panel covers the
-    // screen and its MouseArea takes them -- and with more than one monitor
-    // the pointer no longer reaches the others while the menu is up, which
-    // is the price of the keyboard not leaking there.
+    // A brief Exclusive prime takes the keyboard on every open, then
+    // OnDemand: Exclusive makes Hyprland send every pointer event to this
+    // surface whatever output the cursor is on, which left the other
+    // monitors unclickable while the menu was up (Ui/KeyboardPanel.qml does
+    // the same). On OnDemand a click elsewhere goes to that window and the
+    // menu stays; a click on this screen outside the card still closes it.
     //
     // The keyboard follows the focused monitor (the cursor with
     // follow_mouse, or a workspace switch): on another monitor the menu lets
     // go of it entirely, so typing there never lands in the menu, and coming
-    // back takes it again, so typing here does without a click.
+    // back primes it again, so typing here does without a click.
+    property bool focusPrimed: false
     screen: root.menuScreen
-    WlrLayershell.keyboardFocus: !panel.visible || !root.onFocusedMonitor
-      ? WlrKeyboardFocus.None : WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: !panel.visible || !root.onFocusedMonitor ? WlrKeyboardFocus.None
+      : panel.focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
     exclusionMode: ExclusionMode.Ignore
 
-    // Exclusive stays on while the panel is up; taking it again is only a
-    // matter of handing the focus back to the key catcher inside the surface.
     function primeFocus() {
-      Qt.callLater(function() { if (panel.visible) keyCatcher.forceActiveFocus() })
+      panel.focusPrimed = false
+      focusPrimeTimer.restart()
     }
 
     Connections {
       target: root
       function onOnFocusedMonitorChanged() {
-        if (panel.visible && root.onFocusedMonitor) panel.primeFocus()
+        if (!panel.visible) return
+        if (root.onFocusedMonitor) {
+          panel.primeFocus()
+          Qt.callLater(function() { if (panel.visible) keyCatcher.forceActiveFocus() })
+        } else {
+          focusPrimeTimer.stop()
+          panel.focusPrimed = false
+        }
       }
+    }
+
+    Timer {
+      id: focusPrimeTimer
+      // A few commit cycles: long enough for Hyprland to hand over the
+      // keyboard, short enough that the compositor-wide grab is not felt.
+      interval: 75
+      onTriggered: if (panel.visible) panel.focusPrimed = true
     }
 
     // The card opens centered exactly as always. The first search keystroke
@@ -3795,7 +3852,7 @@ Item {
       }
     }
     onVisibleChanged: {
-      if (!visible) { cardTop = -1; maxRowsHeight = -1 }
+      if (!visible) { cardTop = -1; maxRowsHeight = -1; focusPrimeTimer.stop(); focusPrimed = false }
       else primeFocus()
     }
 
@@ -4074,7 +4131,7 @@ Item {
             root.selectedIndex = AllTiles.side(root.allTiles, root.selectedIndex, event.key === Qt.Key_Left ? -1 : 1)
             root.revealCursor()
             event.accepted = true
-          } else if ((event.key === Qt.Key_Backspace || Util.readingKey(event) === Qt.Key_Left) && !root.filterText) {
+          } else if ((event.key === Qt.Key_Backspace || root.readingKey(event) === Qt.Key_Left) && !root.filterText) {
             // Only System has submenus to back out of.
             if (!root.tabsActive || root.activeTab === "system") root.goBack()
             event.accepted = true
@@ -4090,7 +4147,7 @@ Item {
           } else if (event.key === Qt.Key_PageDown) {
             root.select(6)
             event.accepted = true
-          } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || Util.readingKey(event) === Qt.Key_Right) {
+          } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || root.readingKey(event) === Qt.Key_Right) {
             if (root.dmenuActive) {
               if (root.mode === "input") root.applyDmenuSelection(root.filterText)
               else if (displayModel.count > 0) root.activateIndex(root.cursorActive ? root.selectedIndex : 0)

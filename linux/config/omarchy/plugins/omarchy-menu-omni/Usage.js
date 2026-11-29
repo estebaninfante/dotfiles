@@ -103,24 +103,28 @@ function topIds(raw, now, limit, available) {
 // and nothing is repeated. A predicted app the rows do not hold (uninstalled
 // since) is skipped, so the row keeps its shape with what there is. Returns
 // `rows` itself when there is nothing to move.
-function firstRow(rows, raw, now, slots) {
+// The app rows worth showing before anything is typed: the ones with a use on
+// record, most used first, at most `limit`. With nothing on record yet the list
+// comes back untouched -- an empty grid on the first day would be worse than a
+// long one, and searching still looks at every app either way.
+function visible(rows, raw, now, limit) {
   var list = rows || []
-  var limit = Math.max(0, Math.floor(Number(slots)) || 0)
-  if (list.length < 2 || limit < 1) return list
-  var offered = {}
-  for (var i = 0; i < list.length; i++) offered[String(list[i] && list[i].appId)] = true
-  var ids = topIds(raw, now, limit, function(id) { return offered[String(id)] === true })
+  var ids = rank(raw, now)
   if (ids.length === 0) return list
-  var moved = {}
-  var out = []
-  for (var k = 0; k < ids.length; k++) {
-    moved[ids[k]] = true
-    for (var r = 0; r < list.length; r++)
-      if (String(list[r] && list[r].appId) === ids[k]) { out.push(list[r]); break }
+  var byId = {}
+  for (var i = 0; i < list.length; i++) {
+    var id = String((list[i] && list[i].appId) || "")
+    if (id && !byId[id]) byId[id] = list[i]
   }
-  for (var j = 0; j < list.length; j++)
-    if (moved[String(list[j] && list[j].appId)] !== true) out.push(list[j])
-  return out
+  var out = []
+  var top = Math.max(0, Math.floor(Number(limit)) || 0)
+  for (var k = 0; k < ids.length; k++) {
+    if (top > 0 && out.length >= top) break
+    if (byId[ids[k]]) out.push(byId[ids[k]])
+  }
+  // Everything remembered is gone (uninstalled since): the full list is the
+  // honest answer rather than a blank tab.
+  return out.length ? out : list
 }
 
 if (typeof module !== "undefined") {
@@ -133,6 +137,6 @@ if (typeof module !== "undefined") {
     normalize: normalize,
     record: record,
     topIds: topIds,
-    firstRow: firstRow
+    visible: visible
   }
 }

@@ -1839,8 +1839,7 @@ assert(require("fs").existsSync(path.join(root, "AxisView.qml")), "Axis's view")
   ]
 
   // Nothing remembered yet: the alphabetical list is left exactly as it came.
-  eq(Usage.firstRow(rows, {}, now, 4), rows, "no usage keeps the list as it was")
-  eq(Usage.firstRow(rows, {}, now, 0), rows, "no slots keeps the list as it was")
+  eq(Usage.visible(rows, {}, now, 4), rows, "no usage keeps the list as it was")
 
   // The weight halves every HALF_LIFE_DAYS: three weeks of silence is half a
   // dozen fewer uses, ten times the uses stays ahead anyway.
@@ -1872,23 +1871,26 @@ assert(require("fs").existsSync(path.join(root, "AxisView.qml")), "Axis's view")
     "garbage entries are dropped")
   eq(Usage.normalize({ a: { n: 1e9, t: now } }).a.n, 100000, "a count is capped")
 
-  // The first row: the predicted apps move up in their order, the rest keeps
-  // alphabetical, nothing is dropped, nothing appears twice.
+  // Sin historial la grilla no puede quedar vacía: vuelve la lista entera.
+  eq(Usage.visible(rows, {}, now, 4), rows, "sin uso, la lista queda como vino")
+  eq(Usage.visible(rows, {}, now, 0), rows, "sin límite tampoco se recorta")
+
+  // Con uso, la grilla muestra sólo lo que se usa, del más usado al menos: es
+  // exactamente lo que el dueño pidió (no ver el 80 % que no abre nunca).
   const usage = { foot: { n: 9, t: now }, chromium: { n: 5, t: now } }
-  const first = Usage.firstRow(rows, usage, now, 2)
-  eq(first.map(r => r.appId), ["foot", "chromium", "aether", "brave", "discord"], "predicted apps take the row in order")
-  eq(first.length, rows.length, "no row is dropped or added")
-  eq(new Set(first.map(r => r.appId)).size, rows.length, "no app is repeated")
+  eq(Usage.visible(rows, usage, now, 16).map(r => r.appId), ["foot", "chromium"],
+    "sólo lo usado, en orden de uso")
+  eq(Usage.visible(rows, usage, now, 1).map(r => r.appId), ["foot"], "el tope recorta la cola")
+  eq(Usage.visible(rows, usage, now, 0).map(r => r.appId), ["foot", "chromium"], "tope 0 no recorta")
 
-  // An app remembered but not installed is skipped: the row fills with what
-  // is on offer instead of leaving a hole.
-  eq(Usage.firstRow(rows, { gone: { n: 99, t: now }, brave: { n: 2, t: now } }, now, 2).map(r => r.appId),
-    ["brave", "aether", "chromium", "discord", "foot"], "an uninstalled app is skipped and the rest moves up")
+  // Lo recordado que ya no está instalado no deja huecos; si no queda nada de
+  // lo recordado, la lista entera es más honesta que una pestaña vacía.
+  eq(Usage.visible(rows, { gone: { n: 99, t: now }, brave: { n: 2, t: now } }, now, 16).map(r => r.appId),
+    ["brave"], "una app desinstalada se saltea")
+  eq(Usage.visible(rows, { gone: { n: 99, t: now } }, now, 16), rows, "si nada coincide, vuelve la lista entera")
 
-  // The averaged order the menu draws: a shipped grid of four columns means
-  // the top four, which is a whole first row.
-  eq(Usage.firstRow(rows, { foot: { n: 9, t: now }, discord: { n: 8, t: now }, brave: { n: 7, t: now }, aether: { n: 6, t: now } }, now, 4)
-    .map(r => r.appId), ["foot", "discord", "brave", "aether", "chromium"], "four predictions fill the first row")
+  // Buscar mira todas: el filtro es sólo de la grilla sin texto.
+  eq(Usage.visible(rows, { foot: { n: 9, t: now } }, now, 16).length, 1, "el filtro no toca la búsqueda")
 }
 
 console.log(pass + " passed, " + fail + " failed")

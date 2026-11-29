@@ -175,6 +175,21 @@ def submap(activo: bool) -> None:
     hyprctl("dispatch", f'hl.dsp.submap("{"dictado" if activo else "reset"}")')
 
 
+def cerrar_menus() -> None:
+    """Cierra el launcher si está abierto antes de dictar.
+
+    Su capa es Overlay y tapa el overlay del dictado, así que el subtítulo en
+    vivo quedaba debajo y parecía que no se estaba grabando; peor, el texto se
+    pega en la ventana enfocada y con el menú arriba iría a parar al menú.
+    `close` es idempotente: si no hay nada abierto, no hace nada.
+    """
+    try:
+        subprocess.run(["omarchy-menu", "close"], check=False, timeout=2,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def viva(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -1235,6 +1250,7 @@ def grabar(no_escribir: bool = False) -> int:
     with open(MIC_BUSY, "w", encoding="utf-8") as fh:
         fh.write(str(os.getpid()))
     submap(True)
+    cerrar_menus()
     if salud() is None:
         # El servidor tarda en cargar el modelo: se calienta mientras hablás.
         try:

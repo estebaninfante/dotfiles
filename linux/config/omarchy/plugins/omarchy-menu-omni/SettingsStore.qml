@@ -127,6 +127,9 @@ Item {
     // app is launched from the menu, and left absent in the file: there is
     // nothing to seed.
     store.menu.appUsage = Usage.normalize(state.appUsage)
+    // Sin historial todavía: se siembra con lo que está abierto ahora, ya con
+    // el estado leído, así el guardado no compite con esta lectura.
+    if (Object.keys(store.menu.appUsage).length === 0) store.menu.seedUsage()
     store.menu.tabOrder = Tabs.normalizeOrder(state.tabOrder, Tabs.DEFAULT_TAB_ORDER)
     store.menu.allSectionOrder = Tabs.normalizeOrder(state.allSections, Tabs.DEFAULT_ALL_SECTIONS)
     store.menu.disabledTabs = Tabs.normalizeDisabled(state.disabledTabs)
