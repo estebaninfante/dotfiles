@@ -104,10 +104,10 @@ if plugin ~= nil then
         -- lugar de la grilla, así que no tiene dirección.
         expo_bind(ws_keys[10], function() expo_select(10) end)
         -- PrintScreen dentro de la grilla NO se ata acá: los binds por nombre de
-        -- este submap no disparaban (el catchall reseteaba y la grilla caía sin
-        -- capturar). El atajo vive en bindings.lua como bind `submap_universal`
-        -- y ~/.local/bin/print-key manda a grid-shot cuando el submap es este.
-        -- Los modificadores sí siguen acá: cierran la grilla y capturan normal.
+        -- este submap no disparan (la tabla del submap no se consulta y el
+        -- catchall resetea), así que el atajo se atiende en el evento de teclado
+        -- de más abajo, que además cambia el submap antes de congelar. Los
+        -- modificadores sí siguen acá: cierran la grilla y capturan normal.
         local function capture_and_close(cmd)
             return function()
                 if plugin ~= nil then plugin.expo("close") end
@@ -257,6 +257,34 @@ if plugin ~= nil then
                 expo_hold_cancel_timer()
             end
         end
+    end)
+
+    -- PrintScreen con la grilla abierta. El evento de teclado corre antes de
+    -- los binds, así que acá se saca el submap de hyprexpo y se congela la
+    -- grilla (grid-shot). El submap se cambia a propósito: si sigue en
+    -- `hyprexpo`, el catchall de ese submap resetea y la grilla arranca a caerse
+    -- justo cuando grim la está congelando (la foto sale con la grilla a medio
+    -- caer y el usuario ve "se traba y se teletransporta"). Los binds por nombre
+    -- del submap no sirven: esa tabla no dispara, el catchall es lo único que
+    -- corre (reporte del usuario, 01/12).
+    local PRINT_KEYCODE = 107 -- XKB KEY_SYSRQ = evdev 99 + 8
+    -- Submap vacío: sin binds ni catchall, la tecla no dispara nada mientras
+    -- grid-shot congela la grilla. Se sale de acá solo: al cerrarse el overview
+    -- el plugin devuelve el submap que había antes de abrirlo (`default`), y
+    -- grid-shot además hace `submap reset` por las dudas.
+    hl.define_submap("captura-grilla", function() end)
+    local function captura_grilla()
+        hl.dispatch(hl.dsp.submap("captura-grilla"))
+        hl.exec_cmd("~/.local/bin/grid-shot")
+    end
+    -- Expuesta para reproducir sin teclado: abrir la grilla y
+    -- `hyprctl eval 'captura_grilla()'` hace exactamente lo mismo que Print.
+    _G.captura_grilla = captura_grilla
+    hl.on("input.keyboard.key", function(keycode, _time, state)
+        if state ~= 1 then return end
+        if keycode ~= PRINT_KEYCODE then return end
+        if hl.get_current_submap() ~= "hyprexpo" then return end
+        captura_grilla()
     end)
 
     hl.on("keybinds.submap", function(name)
