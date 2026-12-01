@@ -1,5 +1,48 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-12-01b — PrintScreen en la grilla congela la grilla, sin tirarla
+
+**Motivo** (reporte del usuario, 01/12): con la grilla abierta, PrintScreen
+"se cae al workspace, se traba antes de caer y después se teletransporta" y no
+queda captura. Lo del 28/11 (`grid-shot`) estaba sin probar en pantalla.
+
+**Diagnóstico, con evidencia de la sesión:**
+
+- El bind `Print` del submap `hyprexpo` figura en `hyprctl binds`, pero **nunca
+  dispara**: con la grilla abierta solo corre el `catchall` del submap, que
+  resetea y tira la grilla abajo (eso es la caída y el tirón). Por eso
+  `grid-shot` no arrancaba: su `run.log` no existía.
+- Los binds por keycode (`code:107`) no existen en este build: la API Lua los
+  registra con `key` vacía y `keycode` 0, o sea que el intento del 28/11 era
+  código muerto.
+- `hyprctl dispatch <dispatcher> <args>` tampoco sirve con config Lua: interpreta
+  los argumentos como código (`function arguments expected`). El
+  `hyprexpo:expo close` de `grid-shot` fallaba en silencio y la grilla quedaba
+  abierta detrás del overlay. La forma que sí funciona:
+  `hyprctl dispatch 'hl.dsp.submap("reset")'` o `hyprctl eval 'lua()'`.
+- `grim` **sí** captura el overview: el frame congelado trae la grilla entera.
+
+**Comportamiento nuevo:**
+
+1. `navigation.lua` atiende Print en el evento `input.keyboard.key` (XKB 107 =
+   SysRq; el handler corre antes del dispatch de binds, así que le gana al
+   catchall). Si el submap es `hyprexpo`: pasa a `captura-grilla` (submap de paso,
+   sin catchall, con un bind de Print vacío) y lanza `grid-shot`.
+2. `grid-shot` congela la grilla con grim, cierra el overview por
+   `hyprctl eval 'cierra_grilla()'`, espera que el submap vuelva a `default` y
+   recién ahí abre `capture-menu` sobre ese frame.
+3. Red de seguridad: si en 2,5 s el submap sigue en `captura-grilla` (grid-shot
+   roto o grim sin imagen), vuelve a `default` solo.
+4. `_G.cierra_grilla`, `_G.abre_grilla` y `_G.captura_grilla` quedan expuestas
+   para reproducir el flujo sin teclado (`hyprctl eval 'captura_grilla()'`), y
+   `GRID_SHOT_FRAME_OUT=<archivo> grid-shot` deja el frame sin abrir el overlay.
+
+**Verificado** (sesión real, `~/.local/share`/`run.log`): `run.log` con
+`arranca (submap=captura-grilla)` → `grim … bytes=15552017` → `expo close` →
+`submap final=default`; el frame es la grilla con sus 9 espacios y la selección;
+`capture-menu` mapeado encima; `hyprctl submap` vuelve a `default` y el escritorio
+queda como estaba. PNG guardado: `~/Imágenes/captura-grilla-2026-12-01_18-37.png`.
+
 ## Cambio 2026-12-01 — la grilla crece sola hasta los espacios en uso (y es hot)
 
 **Motivo**: la grilla abría siempre una ventana 3x3 sobre un plano enorme: para

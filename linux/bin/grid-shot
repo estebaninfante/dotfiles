@@ -51,9 +51,23 @@ if [[ ! -s $frame ]]; then
     exit 1
 fi
 
+# Prueba sin overlay: deja el frame congelado y sale, con la grilla todavía
+# abierta (la cierra quien llame). Sirve para verificar que grim está capturando
+# la grilla sin abrir el capture-menu.
+if [[ -n ${GRID_SHOT_FRAME_OUT:-} ]]; then
+    cp -- "$frame" "$GRID_SHOT_FRAME_OUT"
+    log "frame copiado a $GRID_SHOT_FRAME_OUT (sin overlay)"
+    exit 0
+fi
+
 # Submap de vuelta a default: sin esto el catchall de hyprexpo se traga las
 # teclas del overlay (Escape, Ctrl+C, los atajos de la barra).
-hyprctl dispatch hyprexpo:expo close >/dev/null 2>&1 || true
+# La forma legacy `hyprctl dispatch <dispatcher> <args>` NO sirve con config Lua
+# (interpreta los argumentos como código y tira "function arguments expected"),
+# y no hay dispatcher Lua para el plugin: se cierra por el binding expuesto en
+# navigation.lua. Con la forma legacy la grilla quedaba abierta detrás del
+# overlay.
+hyprctl eval 'cierra_grilla()' >/dev/null 2>&1 || true
 log "expo close enviado (submap=$(hyprctl submap 2>/dev/null))"
 
 # El overview, al cerrarse, devuelve el submap que había antes de abrirse
@@ -65,7 +79,7 @@ for _ in $(seq 1 120); do
     [[ $(hyprctl submap 2>/dev/null) == "default" ]] && break
     sleep 0.01
 done
-hyprctl dispatch submap reset >/dev/null 2>&1 || true
+hyprctl dispatch 'hl.dsp.submap("reset")' >/dev/null 2>&1 || true
 sleep 0.08
 log "submap final=$(hyprctl submap 2>/dev/null)"
 

@@ -268,17 +268,34 @@ if plugin ~= nil then
     -- del submap no sirven: esa tabla no dispara, el catchall es lo único que
     -- corre (reporte del usuario, 01/12).
     local PRINT_KEYCODE = 107 -- XKB KEY_SYSRQ = evdev 99 + 8
-    -- Submap vacío: sin binds ni catchall, la tecla no dispara nada mientras
-    -- grid-shot congela la grilla. Se sale de acá solo: al cerrarse el overview
-    -- el plugin devuelve el submap que había antes de abrirlo (`default`), y
-    -- grid-shot además hace `submap reset` por las dudas.
-    hl.define_submap("captura-grilla", function() end)
+    -- Submap de paso: sin catchall, la tecla que lo saca de hyprexpo no dispara
+    -- el reset que tira la grilla al piso mientras grim la congela. Lleva un
+    -- bind de Print vacío para que el submap exista (un submap sin binds no se
+    -- puede activar) y para comerse la tecla si la tabla sí está viva.
+    hl.define_submap("captura-grilla", function()
+        hl.bind("Print", function() end)
+    end)
     local function captura_grilla()
         hl.dispatch(hl.dsp.submap("captura-grilla"))
         hl.exec_cmd("~/.local/bin/grid-shot")
+        -- Red de seguridad: si grid-shot no llega a cerrar la grilla (grim sin
+        -- imagen, script roto), el teclado no queda encerrado en el submap de
+        -- paso. Al segundo y medio el submap ya volvió a default y esto no hace
+        -- nada.
+        hl.timer(function()
+            if hl.get_current_submap() == "captura-grilla" then
+                hl.dispatch(hl.dsp.submap("reset"))
+            end
+        end, { timeout = 2500, type = "oneshot" })
     end
     -- Expuesta para reproducir sin teclado: abrir la grilla y
     -- `hyprctl eval 'captura_grilla()'` hace exactamente lo mismo que Print.
+    -- Expuestas para scripts y para reproducir sin teclado: grid-shot las usa
+    -- desde `hyprctl eval` porque `hyprctl dispatch` con config Lua interpreta
+    -- los argumentos como código y los dispatchers "nombre:accion" del plugin
+    -- no entran por ahí (fallan con "function arguments expected").
+    _G.cierra_grilla = function() if plugin ~= nil then pcall(plugin.expo, "close") end end
+    _G.abre_grilla = function() if plugin ~= nil then pcall(plugin.expo, "open") end end
     _G.captura_grilla = captura_grilla
     hl.on("input.keyboard.key", function(keycode, _time, state)
         if state ~= 1 then return end
