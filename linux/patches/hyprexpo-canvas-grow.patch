@@ -1,0 +1,233 @@
+diff --git a/CanvasGrid.cpp b/CanvasGrid.cpp
+index 891c0a0..1d51f53 100644
+--- a/CanvasGrid.cpp
++++ b/CanvasGrid.cpp
+@@ -216,6 +216,44 @@ void centerOn(SState& state, int64_t workspaceID, int columns, int rows) {
+     state.viewRow = cell->second - rows / 2;
+ }
+ 
++SLayout compactLayout(int64_t base, int slots, int columns, int rowsCap, bool reverseRows,
++                      const std::vector<int64_t>& existingIDs) {
++    SLayout layout;
++    layout.columns = std::max(1, columns);
++
++    const int setRows = rowsForSlots(std::max(1, slots), layout.columns);
++    if (base == INVALID_ID) {
++        layout.rows = rowsCap > 0 ? std::min(setRows, rowsCap) : setRows;
++        return layout;
++    }
++
++    // El set del monitor, en su orden numpad: es lo que no se mueve nunca.
++    seedSet(layout.state, base, slots, layout.columns, reverseRows);
++
++    // Los espacios que sobran (asientos de agentes 11..20, spaces abiertos con
++    // clic en el fondo o a mano) van debajo del set, en orden de id. Se arma de
++    // cero en cada apertura: no quedan celdas viejas lejos que agranden el area.
++    int               usedRows = setRows;
++    std::set<int64_t> extras;
++    for (const int64_t id : existingIDs) {
++        if (id > 0 && (id < base || id >= base + slots))
++            extras.insert(id);
++    }
++    for (const int64_t id : extras) {
++        if (!seatNew(layout.state, id, layout.columns, setRows))
++            continue;
++        if (const auto cell = cellOfWorkspace(layout.state, id))
++            usedRows = std::max(usedRows, cell->second + 1);
++    }
++
++    layout.rows = std::max(1, usedRows);
++    if (rowsCap > 0)
++        layout.rows = std::min(layout.rows, rowsCap);
++    layout.state.viewCol = 0;
++    layout.state.viewRow = 0;
++    return layout;
++}
++
+ int64_t nextPlannedID(const SState& state, const SIdPlan& plan, const std::vector<int64_t>& existingIDs) {
+     std::set<int64_t> used;
+     for (const auto& [cell, id] : state.cells)
+diff --git a/CanvasGrid.hpp b/CanvasGrid.hpp
+index d53a367..9393413 100644
+--- a/CanvasGrid.hpp
++++ b/CanvasGrid.hpp
+@@ -55,6 +55,23 @@ bool seatNew(SState& state, int64_t workspaceID, int columns, int startRow);
+ // no tiene asiento). `reverseRows` reproduce el orden numpad del render.
+ std::vector<int64_t> viewIDs(const SState& state, int columns, int rows, bool reverseRows);
+ 
++// Layout compacto (canvas_grow): el set del monitor en su grilla de siempre y,
++// si hay espacios que no son del set (asientos de agentes, workspaces abiertos a
++// mano), se apilan debajo una tanda por fila. La vista se ancla arriba a la
++// izquierda del set: lo que hay en uso se ve sin correr el lienzo. Lo que no
++// entra por `rowsCap` queda con asiento igual, para alcanzarlo corriendo la
++// vista como antes.
++struct SLayout {
++    SState state;
++    int    columns = 0;
++    int    rows    = 0;
++};
++
++// `existingIDs`: ids de los workspaces que EXISTEN en este monitor (los demas se
++// ignoran; los negativos/speciales tambien). `rowsCap` 0 = sin tope.
++SLayout              compactLayout(int64_t base, int slots, int columns, int rowsCap, bool reverseRows,
++                                   const std::vector<int64_t>& existingIDs);
++
+ // index de layout <-> celda visual.
+ std::optional<SCell> cellForIndex(int index, const SState& state, int columns, int rows, bool reverseRows);
+ std::optional<int>   indexForCell(SCell cell, const SState& state, int columns, int rows, bool reverseRows);
+diff --git a/HyprexpoConfig.hpp b/HyprexpoConfig.hpp
+index 46df1ac..17db0cd 100644
+--- a/HyprexpoConfig.hpp
++++ b/HyprexpoConfig.hpp
+@@ -59,6 +59,14 @@ inline constexpr int         REVERSE_ROWS_DEFAULT            = 0;
+ // Lienzo: la grilla es una ventana 3x3 sobre un plano que crece en cualquier
+ // direccion; empujar al borde agrega la celda y el workspace nace al caer.
+ inline constexpr int         CANVAS_GRID_DEFAULT             = 0;
++// Crecimiento compacto: al abrir, el set del monitor queda en su grilla (0,0) y
++// los espacios que sobran (asientos de agentes, workspaces abiertos a mano) se
++// apilan debajo; la vista se agranda sola para que entren, sin lienzo vacio ni
++// que haya que correr la vista. Apagado por defecto: stock/canvas intactos.
++inline constexpr int         CANVAS_GROW_DEFAULT             = 0;
++// Alto minimo (px logicos) de un tile en el modo compacto: el tope de filas sale
++// de la pantalla, asi la grilla crece mientras las miniaturas se leen.
++inline constexpr int         CANVAS_GROW_MIN_TILE_HEIGHT     = 150;
+ inline constexpr int         CANVAS_VIEW_MIN                 = -64;
+ inline constexpr int         CANVAS_VIEW_MAX                 = 64;
+ inline constexpr unsigned    WORKSPACE_NUMBER_COLOR_DEFAULT  = 0xFFFFFFFF;
+diff --git a/Overview.cpp b/Overview.cpp
+index 089211a..eb70669 100644
+--- a/Overview.cpp
++++ b/Overview.cpp
+@@ -1379,15 +1379,44 @@ COverview::COverview(PHLWORKSPACE startedOn_, PHLMONITOR monitor_, bool swipe_,
+         dynamicGrid           = false;
+         const auto MON       = pMonitor.lock();
+         const auto MONNAME   = MON ? MON->m_name : std::string{};
+-        gridShape            = Hyprexpo::computeFixedGridShape(**PCOLUMNS, **PROWS);
++        static auto* const* PCANVASGROW = (Hyprlang::INT* const*)HyprlandAPI::getConfigValue(PHANDLE, "plugin:hyprexpo:canvas_grow")->getDataStaticPtr();
++        const bool canvasGrow = **PCANVASGROW != 0;
++
++        if (canvasGrow) {
++            // Modo compacto: el set del monitor no se mueve y la vista se
++            // agranda sola para que entren los asientos de agentes. El alto
++            // tope sale de la pantalla (un tile no baja de
++            // CANVAS_GROW_MIN_TILE_HEIGHT): asi la grilla crece mientras las
++            // miniaturas se leen, y lo que no entra se alcanza corriendo la
++            // vista como siempre. Se recalcula en CADA apertura leyendo la
++            // config: cambiar columns/rows/canvas_grow no pide rebuild ni
++            // reiniciar Hyprland.
++            std::vector<int64_t> existing;
++            if (MON) {
++                for (const auto& workspace : State::workspaceState()->workspacesCopy()) {
++                    if (workspace && !workspace->m_isSpecialWorkspace && workspace->m_monitor == MON && workspace->m_id > 0)
++                        existing.push_back(workspace->m_id);
++                }
++            }
++            const auto baseShape = Hyprexpo::computeFixedGridShape(**PCOLUMNS, **PROWS);
++            const int  minTileH  = std::max<Hyprlang::INT>(1, HyprexpoConfig::CANVAS_GROW_MIN_TILE_HEIGHT);
++            const int  screenCap = MON ? std::max<int>(1, (int)std::floor(MON->m_size.y / (double)minTileH)) : 0;
++            const int  rowsCap   = screenCap > 0 ? std::max(baseShape.rows, screenCap) : 0;
++
++            const auto layout = HyprexpoCanvas::compactLayout(gridStartID, gridSlots, baseShape.cols, rowsCap, reverseRows, existing);
++            canvas            = layout.state;
++            gridShape         = Hyprexpo::SGridShape{std::max(1, layout.columns), std::max(1, layout.rows)};
++        } else {
++            gridShape = Hyprexpo::computeFixedGridShape(**PCOLUMNS, **PROWS);
++            if (auto loaded = HyprexpoCanvas::loadForMonitor(MONNAME))
++                canvas = *loaded;
++
++            HyprexpoCanvas::seedSet(canvas, gridStartID, gridSlots, gridShape.cols, reverseRows);
++            canvasSeatStragglers();
++            HyprexpoCanvas::centerOn(canvas, startedOn ? startedOn->m_id : gridStartID, gridShape.cols, gridShape.rows);
++        }
++
+         images.assign((size_t)std::max(1, gridShape.cols * gridShape.rows), {});
+-
+-        if (auto loaded = HyprexpoCanvas::loadForMonitor(MONNAME))
+-            canvas = *loaded;
+-
+-        HyprexpoCanvas::seedSet(canvas, gridStartID, gridSlots, gridShape.cols, reverseRows);
+-        canvasSeatStragglers();
+-        HyprexpoCanvas::centerOn(canvas, startedOn ? startedOn->m_id : gridStartID, gridShape.cols, gridShape.rows);
+         canvasApplyViewport();
+         canvasPersist();
+     }
+diff --git a/PluginConfig.cpp b/PluginConfig.cpp
+index da27c43..3607888 100644
+--- a/PluginConfig.cpp
++++ b/PluginConfig.cpp
+@@ -69,6 +69,13 @@ void registerHyprexpoConfigValues() {
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:canvas_grid",
+                                                          "infinite workspace canvas: pushing past the grid edge adds a cell there",
+                                                          HyprexpoConfig::CANVAS_GRID_DEFAULT, Config::Values::SIntValueOptions{.min = 0, .max = 1}));
++    // Crecimiento compacto: el set del monitor en su grilla y los spaces que
++    // sobran (asientos de agentes) debajo, con la vista agrandandose sola. Se
++    // lee en cada apertura: cambiarlo es `hyprctl keyword`, sin rebuild ni
++    // reinicio de Hyprland.
++    addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:canvas_grow",
++                                                         "grow the grid to the workspaces in use (set + agent seats) instead of a 3x3 window over the canvas",
++                                                         HyprexpoConfig::CANVAS_GROW_DEFAULT, Config::Values::SIntValueOptions{.min = 0, .max = 1}));
+     addConfigValue(makeShared<Config::Values::CIntValue>("plugin:hyprexpo:block_pointer_lock",
+                                                          "ignore zwp_pointer_constraints lock requests; avoids a core activate/simulateMouseMovement recursion crash (2026-10-09)",
+                                                          1, Config::Values::SIntValueOptions{.min = 0, .max = 1}));
+diff --git a/tests/CanvasGridTests.cpp b/tests/CanvasGridTests.cpp
+index 4bbc331..bf5a299 100644
+--- a/tests/CanvasGridTests.cpp
++++ b/tests/CanvasGridTests.cpp
+@@ -116,6 +116,49 @@ void testRoundTrip() {
+     expect(found->second.viewCol == -1 && found->second.viewRow == 2, "la vista vuelve igual");
+ }
+ 
++void testCompactLayoutGrowsWithSeats() {
++    // Con sólo el set: la vista queda en el 3x3 de siempre y sin área de más.
++    const auto setOnly = HyprexpoCanvas::compactLayout(1, 9, 3, 0, true, {1, 2, 3, 4, 5, 6, 7, 8, 9});
++    expect(setOnly.columns == 3 && setOnly.rows == 3, "sólo el set: la grilla queda en 3x3");
++    expect(setOnly.state.viewCol == 0 && setOnly.state.viewRow == 0, "la vista se ancla arriba a la izquierda del set");
++    expect(setOnly.state.cells.size() == 9, "sólo el set: hay 9 celdas");
++
++    // Con dos asientos de agente: crece una fila debajo y entran los dos.
++    const auto withSeats = HyprexpoCanvas::compactLayout(1, 9, 3, 0, true, {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12});
++    expect(withSeats.columns == 3 && withSeats.rows == 4, "el asiento de agente suma una fila (3x4)");
++    expect(withSeats.state.cells.at({0, 3}) == 11, "el agente 11 se apila debajo del set");
++    expect(withSeats.state.cells.at({1, 3}) == 12, "el agente 12 va al lado del 11");
++
++    const auto ids = HyprexpoCanvas::viewIDs(withSeats.state, withSeats.columns, withSeats.rows, true);
++    expect(ids.size() == 12, "la vista 3x4 tiene 12 asientos");
++    int seatsVisible = 0;
++    for (const auto id : ids) {
++        if (id == 11 || id == 12)
++            ++seatsVisible;
++    }
++    expect(seatsVisible == 2, "los dos asientos se ven sin correr la vista");
++
++    // Seis asientos de agente: dos filas nuevas debajo del set.
++    const auto manySeats = HyprexpoCanvas::compactLayout(1, 9, 3, 0, true, {1, 9, 11, 12, 13, 14, 15, 16});
++    expect(manySeats.rows == 5, "seis asientos suman dos filas (3x5)");
++    expect(manySeats.state.cells.at({0, 4}) == 14, "el cuarto asiento arranca la segunda fila");
++
++    // Un espacio abierto a mano (21) se apila después de los agentes, en id.
++    const auto withExtra = HyprexpoCanvas::compactLayout(1, 9, 3, 0, true, {1, 9, 11, 21});
++    expect(withExtra.state.cells.at({0, 3}) == 11, "el 11 va primero");
++    expect(withExtra.state.cells.at({1, 3}) == 21, "el 21 se suma a la misma fila");
++
++    // Tope de filas: la vista no crece más, pero el asiento sigue estando para
++    // alcanzarlo corriendo la vista.
++    const auto capped = HyprexpoCanvas::compactLayout(1, 9, 3, 3, true, {1, 2, 3, 4, 5, 6, 7, 8, 9, 11});
++    expect(capped.rows == 3, "con tope de 3 filas la vista se queda en 3");
++    expect(capped.state.cells.at({0, 3}) == 11, "el asiento con tope sigue en el lienzo, fuera de la vista");
++
++    // Los ids de la otra pantalla (28..36) que no existan no ensucian el layout.
++    const auto other = HyprexpoCanvas::compactLayout(1, 9, 3, 0, true, {1, 9});
++    expect(other.state.cells.size() == 9, "el layout compacto no arrastra workspaces de la otra pantalla");
++}
++
+ } // namespace
+ 
+ int main() {
+@@ -124,6 +167,7 @@ int main() {
+     testSeatNewAppendsBelowTheSet();
+     testPlannedIDsSkipReservedBands();
+     testCenterOnCurrentWorkspace();
++    testCompactLayoutGrowsWithSeats();
+     testRoundTrip();
+ 
+     if (failures > 0) {

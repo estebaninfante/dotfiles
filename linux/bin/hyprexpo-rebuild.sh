@@ -68,6 +68,23 @@ git -C "$SRC" apply "$HERE/../patches/hyprexpo-label-above.patch"
 # ZR+cruceta mueve la ventana elegida al espacio vecino y al caer se enfoca esa
 # ventana. Dispatchers nuevos: kb_win / kb_movewin.
 git -C "$SRC" apply "$HERE/../patches/hyprexpo-kb-windows.patch"
+# Decimo patch: crecimiento compacto (canvas_grow). El set de 9 queda quieto en
+# su grilla y los espacios que sobran (asientos de agentes, spaces abiertos a
+# mano) se apilan debajo; la vista se agranda sola en cada apertura. La
+# geometria se lee de la config EN CADA APERTURA: despues de instalar este .so,
+# cambiar columns / rows / canvas_grow es `hyprctl keyword` (hot), sin rebuild
+# ni reiniciar Hyprland.
+git -C "$SRC" apply "$HERE/../patches/hyprexpo-canvas-grow.patch"
+
+# Guard: el crecimiento compacto tiene que estar en el build (clave + modelo +
+# cableado en la apertura).
+if ! grep -q "plugin:hyprexpo:canvas_grow" "$SRC/PluginConfig.cpp" \
+    || ! grep -q "SLayout compactLayout" "$SRC/CanvasGrid.cpp" \
+    || ! grep -q "HyprexpoCanvas::compactLayout(gridStartID" "$SRC/Overview.cpp"; then
+    echo "error: el patch perdio el crecimiento compacto de la grilla (canvas_grow)" >&2
+    echo "       ver linux/patches/hyprexpo-canvas-grow.patch y hyprexpo-changes.md" >&2
+    exit 1
+fi
 
 # Guard: la navegación por ventanas tiene que estar en el build.
 if ! grep -q "hyprexpo:kb_win" "$SRC/Dispatchers.cpp" \

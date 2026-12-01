@@ -1,5 +1,65 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-12-01 — la grilla crece sola hasta los espacios en uso (y es hot)
+
+**Motivo**: la grilla abría siempre una ventana 3x3 sobre un plano enorme: para
+llegar a un asiento de agente había que correr el lienzo y sobraba mucho espacio
+vacío. El dueño quiere quedarse en sus 9 espacios y que, sólo si hay espacios de
+más (asientos de agentes 11..16, spaces abiertos a mano), la grilla se agrande
+sola. Y quiere cambiar el tamaño o la disposición sin compilar un `.so` nuevo ni
+reiniciar Hyprland.
+
+**Comportamiento** (`plugin:hyprexpo:canvas_grow`, default `0`; la config lo pone
+en `1`):
+
+- Sólo el set: la grilla es el 3x3 de siempre, sin área de más.
+- Con espacios que sobran: se apilan **debajo** del set, una tanda de `columns`
+  por fila, en orden de id (el 11, después el 12, …). La vista se agranda sola:
+  3x4 con un asiento, 3x5 con cuatro o más. El set no se mueve y la vista queda
+  anclada arriba a la izquierda, así no hay que correr el lienzo para ver lo que
+  está en uso.
+- El alto tope sale de la pantalla: un tile no baja de
+  `CANVAS_GROW_MIN_TILE_HEIGHT` (150 px lógicos). Lo que no entra queda con
+  asiento igual y se alcanza corriendo la vista como antes.
+- El layout se arma de cero en **cada apertura** (no se arrastran celdas viejas
+  lejanas): el `canvas.conf` queda chico y sin área vacía.
+- `canvas_grow = 0` vuelve al lienzo 3x3 navegable de 2026-11-28, sin tocar nada
+  más.
+
+**Hot reload** (la parte que pidió el dueño): la geometría —`columns`, `rows`,
+`canvas_grow`— se lee de la config en cada apertura del overview. Después de
+instalar este `.so` una vez:
+
+```
+hyprctl keyword plugin:hyprexpo:canvas_grow 0     # volver al lienzo 3x3
+hyprctl keyword plugin:hyprexpo:columns 4         # set de 4 columnas
+sudo -v; hyprctl reload                           # o editar plugins/hyprexpo.lua
+```
+
+No pide `make`, ni `hyprexpo-rebuild.sh`, ni reiniciar Hyprland. Lo único que
+sigue pidiendo logout/login es **este** cambio de código (el `.so` se carga al
+arrancar la sesión).
+
+**Implementación**: `linux/patches/hyprexpo-canvas-grow.patch` (décimo patch,
+aplica sobre el árbol con los otros nueve). Modelo puro en `CanvasGrid`
+(`compactLayout`, sin compositor) + cableado en `Overview.cpp` (rama
+`canvasMode`), clave nueva en `PluginConfig.cpp` y constante en
+`HyprexpoConfig.hpp`. `hyprexpo-rebuild.sh` lo aplica y falla si se pierde el
+crecimiento.
+
+**Verificado**: `hyprexpo-rebuild.sh` completa (los 10 patches aplican, compila e
+instala) y `make canvas-test` en verde, incluidos los casos nuevos: set solo 3x3,
+2 asientos 3x4, 6 asientos 3x5, space abierto a mano debajo del set, tope de
+filas y "no arrastra la otra pantalla". `hyprctl reload` + `configerrors` vacío
+(antes de reiniciar el `.so` la clave no existe y la config la saltea). **Falta
+la verificación visual**: se ve al reiniciar la sesión (un logout/login).
+
+**Aplicar**: `~/dotfiles/linux/bin/hyprexpo-rebuild.sh` + logout/login una vez.
+Después, sólo `hyprctl keyword` para cambiar tamaño/disposición.
+
+**Revertir**: `canvas_grow = 0` (default del `.so`) + `hyprctl reload`; para
+sacar el código, quitar el `git apply` del décimo patch en `hyprexpo-rebuild.sh`.
+
 ## Cambio 2026-11-28i — el lienzo sólo se expande con necesidad
 
 **Motivo**: al abrir el compu la grilla ya estaba en el 52 y el bloque 1..9

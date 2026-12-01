@@ -183,11 +183,25 @@ if hl.plugin.hyprexpo ~= nil then
     -- cualquier direccion. Con el joystick/teclado, empujar al borde agrega la
     -- celda y el workspace nace recien al caer (kb_confirm). Los asientos se
     -- guardan por monitor en ~/.local/state/hyprexpo/canvas.conf.
+    -- Con canvas_grow=1 (abajo) la apertura NO usa ese plano: arma un layout
+    -- compacto con el set y lo que sobra. El lienzo navegable sigue aca para
+    -- cuando canvas_grow=0.
     -- Se cablea solo si el .so cargado conoce la clave (si no, unknown-key en
     -- hyprctl configerrors hasta reiniciar Hyprland). Apagar: canvas_grid=0 +
     -- `hyprctl reload` (no hace falta reiniciar).
     if hl.get_config("plugin:hyprexpo:canvas_grid") ~= nil then
         config.canvas_grid = 1
+    end
+    -- CRECIMIENTO COMPACTO: el set de 9 queda quieto en su 3x3 y la grilla se
+    -- agranda sola (una fila por tanda de asientos de agente, debajo del set)
+    -- sólo cuando hay workspaces que sobran. No hay area de lienzo vacia de
+    -- mas: la vista se ancla en el set y crece lo que necesita. El alto tope
+    -- sale de la pantalla (tile de 150 px como minimo).
+    -- Como el plugin lee estas claves en CADA apertura, después del primer .so
+    -- cambiar columns / rows / canvas_grow es `hyprctl keyword` (o editar acá +
+    -- `hyprctl reload`): no pide compilar ni reiniciar Hyprland.
+    if hl.get_config("plugin:hyprexpo:canvas_grow") ~= nil then
+        config.canvas_grow = 1
     end
     -- UN SOLO WALLPAPER: el overview pinta el mismo archivo canonico que el
     -- escritorio y los tiles se capturan sin wallpaper, asi que se ve una sola
