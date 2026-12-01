@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tab between agents",
+    "description": "Tab and Shift+Tab open the next agent that needs attention (a running turn or a pending answer); the waiting agent's status dot turns green."
+  }
+}

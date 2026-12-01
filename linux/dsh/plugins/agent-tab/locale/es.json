@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tab entre agentes",
+    "description": "Tab y Shift+Tab abren el siguiente agente que pide atención (turno corriendo o respuesta pendiente); el punto del que espera respuesta se ve verde."
+  }
+}

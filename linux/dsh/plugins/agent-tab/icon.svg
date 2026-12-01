@@ -1,0 +1,10 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Tres agentes en la barra lateral; el del medio espera respuesta (punto verde). -->
+  <rect x="6" y="7" width="20" height="6" rx="3" fill="#8A8F99" />
+  <circle cx="10" cy="10" r="2" fill="#2B2D31" />
+  <rect x="6" y="15" width="20" height="6" rx="3" fill="#484C54" />
+  <circle cx="10" cy="18" r="2" fill="#3FB950" />
+  <rect x="6" y="23" width="20" height="6" rx="3" fill="#8A8F99" />
+  <circle cx="10" cy="26" r="2" fill="#2B2D31" />
+  <path d="M28.5 13.5L33 18l-4.5 4.5M33 18H29" stroke="#E6E7EA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+</svg>
