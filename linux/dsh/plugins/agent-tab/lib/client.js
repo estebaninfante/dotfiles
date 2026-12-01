@@ -54,16 +54,23 @@ window.__ModuleLoader__.load({
 			return found?.id;
 		}
 
-		/** Agentes que piden atención, en el orden de la lista del host. */
+		/**
+		 * Agentes que piden atención, en dos tramos: primero los que esperan
+		 * tu respuesta (pregunta, aprobación, plan) y después los que están
+		 * trabajando. Dentro de cada tramo manda el orden del host (recencia).
+		 */
 		function attentionIds(sessions, uiSession) {
 			const list = sessions.list.getSnapshot();
 			const statuses = uiSession.sessionStatus.getSnapshot();
-			const ids = list.ids.filter((id) => {
+			const waiting = [];
+			const working = [];
+			for (const id of list.ids) {
 				const status = statuses.get(id);
-				if (status === undefined) return false;
-				return status.running === true || status.pendingInteraction !== undefined;
-			});
-			return { ids, current: currentSessionId(list) };
+				if (status === undefined) continue;
+				if (status.pendingInteraction !== undefined) waiting.push(id);
+				else if (status.running === true) working.push(id);
+			}
+			return { ids: [...waiting, ...working], current: currentSessionId(list) };
 		}
 
 		/** Siguiente/anterior con vuelta; `undefined` si no hay a dónde ir. */
