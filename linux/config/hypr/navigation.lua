@@ -280,20 +280,19 @@ if plugin ~= nil then
         hl.exec_cmd("~/.local/bin/grid-shot")
         -- Red de seguridad: si grid-shot no llega a cerrar la grilla (grim sin
         -- imagen, script roto), el teclado no queda encerrado en el submap de
-        -- paso. Al segundo y medio el submap ya volvió a default y esto no hace
-        -- nada.
+        -- paso. Para esa altura el submap ya volvió a default y no hace nada.
         hl.timer(function()
             if hl.get_current_submap() == "captura-grilla" then
                 hl.dispatch(hl.dsp.submap("reset"))
             end
         end, { timeout = 2500, type = "oneshot" })
     end
-    -- Expuesta para reproducir sin teclado: abrir la grilla y
-    -- `hyprctl eval 'captura_grilla()'` hace exactamente lo mismo que Print.
-    -- Expuestas para scripts y para reproducir sin teclado: grid-shot las usa
-    -- desde `hyprctl eval` porque `hyprctl dispatch` con config Lua interpreta
-    -- los argumentos como código y los dispatchers "nombre:accion" del plugin
-    -- no entran por ahí (fallan con "function arguments expected").
+    -- Expuestas para scripts y para reproducir el flujo sin teclado:
+    -- `hyprctl eval 'cierra_grilla()'` (lo usa grid-shot), `'abre_grilla()'` y
+    -- `'captura_grilla()'` (lo mismo que apretar Print en la grilla). Van por
+    -- eval porque la forma legacy `hyprctl dispatch <dispatcher> <args>` con
+    -- config Lua interpreta los argumentos como código, y el plugin no tiene
+    -- dispatcher Lua para expo.
     _G.cierra_grilla = function() if plugin ~= nil then pcall(plugin.expo, "close") end end
     _G.abre_grilla = function() if plugin ~= nil then pcall(plugin.expo, "open") end end
     _G.captura_grilla = captura_grilla
