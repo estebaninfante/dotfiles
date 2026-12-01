@@ -15,27 +15,38 @@
 #
 # El PNG final sale de capture-menu como cualquier otra captura (Pictures +
 # portapapeles). Se usa desde PrintScreen dentro de la grilla (navigation.lua).
+#
+# run.log deja el rastro de cada paso: si el archivo no existe, el atajo ni
+# siquiera entró (el submap hyprexpo se comió la tecla) y el problema está en
+# navigation.lua, no acá.
 set -uo pipefail
 
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/grid-shot"
 mkdir -p "$STATE_DIR"
 frame="$STATE_DIR/frame.ppm"
+LOG="$STATE_DIR/run.log"
+: >"$LOG"
+
+log() { printf '%s %s\n' "$(date +%H:%M:%S.%3N)" "$*" >>"$LOG"; }
 
 aviso() {
     notify -u critical -g "󰅚" --app-name grid-shot "$1" "$2" 2>/dev/null || true
 }
 
+log "arranca (submap=$(hyprctl submap 2>/dev/null))"
 rm -f "$frame"
 # Sólo el monitor con foco, igual que capture-menu: el overlay vive en ese
 # monitor y las coordenadas de la selección tienen que hablar su mismo espacio
 # (un frame de todo el layout desplaza el recorte).
 mon_name=$(hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.focused) | .name' 2>/dev/null)
 if [[ -n ${mon_name:-} && $mon_name != null ]]; then
-    grim -t ppm -o "$mon_name" "$frame" 2>/dev/null || grim -t ppm "$frame" 2>/dev/null
+    grim -t ppm -o "$mon_name" "$frame" 2>"$STATE_DIR/grim.err" || grim -t ppm "$frame" 2>>"$STATE_DIR/grim.err"
 else
-    grim -t ppm "$frame" 2>/dev/null
+    grim -t ppm "$frame" 2>"$STATE_DIR/grim.err"
 fi
+log "grim monitor=${mon_name:-todo} bytes=$(stat -c %s "$frame" 2>/dev/null || echo 0) err=$(head -c 300 "$STATE_DIR/grim.err" 2>/dev/null | tr '\n' ' ')"
 if [[ ! -s $frame ]]; then
+    log "aborta: grim no devolvió imagen"
     aviso "No se pudo capturar la grilla" "grim no devolvió imagen"
     exit 1
 fi
@@ -43,6 +54,7 @@ fi
 # Submap de vuelta a default: sin esto el catchall de hyprexpo se traga las
 # teclas del overlay (Escape, Ctrl+C, los atajos de la barra).
 hyprctl dispatch hyprexpo:expo close >/dev/null 2>&1 || true
+log "expo close enviado (submap=$(hyprctl submap 2>/dev/null))"
 
 # El overlay NO puede mapearse mientras el overview todavía se está cerrando:
 # ahí el plugin tiene el puntero y el teclado tomados, la capa aparece sin foco
@@ -54,6 +66,8 @@ for _ in $(seq 1 80); do
     sleep 0.01
 done
 sleep 0.12
+log "submap final=$(hyprctl submap 2>/dev/null)"
 
 export CAPTURE_MENU_FRAME="$frame"
+log "exec capture-menu"
 exec ~/.local/bin/capture-menu image
