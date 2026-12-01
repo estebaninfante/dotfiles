@@ -103,25 +103,17 @@ if plugin ~= nil then
         -- S (índice 10) sigue ABSOLUTA: es el espacio especial (leia), no un
         -- lugar de la grilla, así que no tiene dirección.
         expo_bind(ws_keys[10], function() expo_select(10) end)
-        -- Capturar desde la grilla: cierra el overview y lanza la captura. Sin esto
-        -- el `catchall` se come la tecla (solo resetea el submap) y parecia que no
-        -- se podia capturar mientras la grilla estaba abierta.
+        -- PrintScreen dentro de la grilla NO se ata acá: los binds por nombre de
+        -- este submap no disparaban (el catchall reseteaba y la grilla caía sin
+        -- capturar). El atajo vive en bindings.lua como bind `submap_universal`
+        -- y ~/.local/bin/print-key manda a grid-shot cuando el submap es este.
+        -- Los modificadores sí siguen acá: cierran la grilla y capturan normal.
         local function capture_and_close(cmd)
             return function()
                 if plugin ~= nil then plugin.expo("close") end
                 hl.exec_cmd(cmd)
             end
         end
-        -- PrintScreen adentro de la grilla = captura DE LA GRILLA con el overview
-        -- abierto, y la abre en capture-menu para elegir zona y dibujar.
-        -- `grid-shot` la congela con la grilla dibujada y recién después cierra el
-        -- overview: el submap hyprexpo tiene un catchall que se come las teclas,
-        -- así que el overlay no puede convivir con la grilla abierta (no cerraría
-        -- con Escape ni andarían sus atajos).
-        -- El bind por nombre solo no quedaba registrado en el submap; por keycode
-        -- (code:107 = Print/SysRq) si.
-        hl.bind("Print", function() hl.exec_cmd("~/.local/bin/grid-shot") end)
-        hl.bind("code:107", function() hl.exec_cmd("~/.local/bin/grid-shot") end)
         hl.bind("SHIFT + Print", capture_and_close("~/.local/bin/capture-menu record"))
         hl.bind("CTRL + Print", capture_and_close("~/.local/bin/shot -s"))
         hl.bind("CTRL + SHIFT + Print", capture_and_close("~/.local/bin/shot -s full"))

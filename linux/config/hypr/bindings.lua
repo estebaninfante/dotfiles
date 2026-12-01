@@ -75,7 +75,10 @@ hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("omarchy brightness display 3%-
 -- PrintScreen entra directo a capturar y Shift+Print a grabar: arrastrar toma
 -- la zona, un clic la ventana. La barra cambia de modo y ofrece ventana activa
 -- o pantalla completa.
-hl.bind("Print",           hl.dsp.exec_cmd("~/.local/bin/capture-menu image"), { description = "Capturar: zona, ventana o pantalla" })
+-- Universal: el mismo bind vale dentro del submap hyprexpo, donde la tabla de
+-- atajos del submap no estaba tomando Print (el catchall reseteaba y la grilla
+-- caía sin capturar). print-key decide según el submap: grilla -> grid-shot.
+hl.bind("Print",           hl.dsp.exec_cmd("~/.local/bin/print-key"), { submap_universal = true, description = "Capturar: zona, ventana o pantalla" })
 hl.bind("SHIFT + Print",   hl.dsp.exec_cmd("~/.local/bin/capture-menu record"), { description = "Grabar: zona, ventana o pantalla" })
 hl.bind("CTRL + Print",    hl.dsp.exec_cmd("~/.local/bin/shot -s"))
 hl.bind("CTRL + SHIFT + Print", hl.dsp.exec_cmd("~/.local/bin/shot -s full"))
