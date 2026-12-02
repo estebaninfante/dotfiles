@@ -1,5 +1,29 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-12-01d — la captura no espera la animación de cierre
+
+**Motivo** (reporte del usuario): la foto ya salía con lo que había en pantalla,
+pero la captura "aparecía tarde" y antes se veía caer la grilla.
+
+**Por qué**: `grid-shot` cerraba el overview con su animación (~300 ms) y recién
+después esperaba 260 ms más antes de levantar `capture-menu`. El overview se
+dibuja en un pass del compositor, o sea **encima** de las capas: mientras caía,
+tapaba el overlay. De ahí la sensación de que la captura tardaba.
+
+**Comportamiento nuevo**:
+
+1. Antes de cerrar, el handler apaga las animaciones
+   (`hl.config({ animations = { enabled = false } })`) y las vuelve a prender a
+   los 500 ms. El overview desaparece de un frame en vez de caer animado.
+2. `grid-shot` ya no tiene el `sleep 0.26` ni el loop largo de espera: cierra,
+   devuelve el submap y levanta el overlay enseguida.
+
+**Verificado** (esta sesión): a los 50 ms de cerrar con animaciones apagadas, el
+frame es el escritorio, no la grilla. Corrida completa: `arranca` 52.308 →
+`grim` 52.422 (114 ms) → `expo close` 52.504 → `exec capture-menu` 52.533;
+`capture-menu` levanta el overlay 132 ms después. Total del atajo a la UI ≈ 0,35 s
+y sin caída de la grilla.
+
 ## Cambio 2026-12-01c — PrintScreen es una captura en cualquier estado
 
 **Motivo** (reporte del usuario): abriendo la grilla con Súper apretado, Print no
