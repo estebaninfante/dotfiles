@@ -328,3 +328,27 @@ export function deleteTask(id) {
 		return { ok: true };
 	});
 }
+
+/**
+ * Estadística del candado de evidencia: cuántos cierres se bloquearon, cuántos
+ * se degradaron a parcial y cuántos cerraron sin prueba. Es la nota que queda
+ * para saber cuánto se cumple, no una promesa.
+ */
+const EVIDENCE_KEYS = new Set(["passed", "blocked", "degraded", "autoClosed", "reviewed"]);
+
+export function bumpEvidenceStat(key, amount = 1) {
+	if (!EVIDENCE_KEYS.has(key)) return Promise.resolve({});
+	return serialized(async () => {
+		const db = await readDb();
+		const stats = db.evidenceStats && typeof db.evidenceStats === "object" ? db.evidenceStats : {};
+		stats[key] = Math.max(0, (Number(stats[key]) || 0) + amount);
+		db.evidenceStats = stats;
+		await writeDb(db);
+		return stats;
+	});
+}
+
+export async function evidenceStats() {
+	const db = await readDb();
+	return db.evidenceStats ?? {};
+}

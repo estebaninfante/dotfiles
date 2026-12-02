@@ -10,9 +10,12 @@
  * tarea abierta. Las rutas HTTP viven en routes.js.
  */
 import { rootSession, textOfMessage } from "./events.js";
+import { summarizeEvidence } from "./evidence.js";
+import { enrichMedia } from "./media.js";
 import { isContinuation, planTasks } from "./plan.js";
+import { describeGate, judgeEvidence, readVerdict } from "./review.js";
 import { registerRoutes } from "./routes.js";
-import { addTurn, adoptTurn, createTask, findOpenTask, findSessionTasks, findTurnTasks, listTasks, mergeTasks, taskTurns, updateTask } from "./store.js";
+import { addTurn, adoptTurn, bumpEvidenceStat, createTask, findOpenTask, findSessionTasks, findTurnTasks, getTask, listTasks, mergeTasks, taskTurns, updateTask } from "./store.js";
 
 export const inject = ["webServer", "sessionQuery", "systemPrompt", "tools"];
 
@@ -52,8 +55,29 @@ export function apply(ctx) {
 		inflight: new Map(),
 		requestText: new Map(),
 		continuation: new Map(),
+		gateAttempts: new Map(),
 	};
 	registerRoutes(ctx, live);
+
+	/** Primer instante del turno en el log: un veredicto anterior no vale. */
+	function turnStartOf(events, turn) {
+		let start = 0;
+		for (const event of Array.isArray(events) ? events : []) {
+			if (Number(event?.data?.turn) !== turn) continue;
+			const time = Number(event?.time ?? 0);
+			if (time > 0 && (start === 0 || time < start)) start = time;
+		}
+		return start;
+	}
+
+	/** Evidencia de una tarea: solo los turnos que le pertenecen. */
+	async function evidenceOf(session, task, turn) {
+		const turns = [...new Set([...taskTurns(task), turn].filter((value) => Number.isSafeInteger(value) && value > 0))];
+		const snapshot = await ctx.sessionQuery.readSession(session.id).catch(() => null);
+		const events = snapshot?.events ?? [];
+		const evidence = await enrichMedia(summarizeEvidence(events, { cwd: session.header?.cwd ?? null, turns }));
+		return { evidence, events, turnStart: turnStartOf(events, turn) };
+	}
 
 	/**
 	 * Arregla tareas viejas al arrancar: una tarea que nació de un "continue" se
@@ -229,7 +253,7 @@ export function apply(ctx) {
 			ctx.tools.register({
 				name: "task_review",
 				description:
-					"Revisá las tareas de esta conversación al final del turno: marcá en cuáles terminaste (ok), en cuáles fallaste (falló), cuáles quedaron parciales y cuáles siguen abiertas, con una línea de qué pasó. Después contale al usuario las que quedaron abiertas o fallaron.",
+					"Revisá las tareas de esta conversación al final del turno: marcá en cuáles terminaste (ok), en cuáles fallaste (falló), cuáles quedaron parciales y cuáles siguen abiertas, con una línea de qué pasó. Un `ok` exige prueba en el log del turno y el veredicto del agente revisor; si falta, la llamada devuelve error. Después contale al usuario las que quedaron abiertas o fallaron.",
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -292,6 +316,35 @@ export function apply(ctx) {
 					const session = exec.agent?.session;
 					if (!session) return { tasks: [], open: 0, failed: 0 };
 					const items = Array.isArray(args?.items) ? args.items : [];
+					const turn = live.currentTurn.get(session.id) ?? 0;
+					for (const item of items) {
+						if (typeof item?.id !== "string") continue;
+						// Un "ok" no se acepta por palabra del agente: se mide contra el log.
+						if (item.outcome !== "ok") continue;
+						const task = await getTask(item.id).catch(() => null);
+						if (!task) continue;
+						const { evidence, turnStart } = await evidenceOf(session, task, turn);
+						const judgement = judgeEvidence(task, evidence, { since: turnStart });
+						const verdict = await readVerdict(task.id, turnStart).catch(() => null);
+						const fresh = verdict && !verdict.stale ? verdict : null;
+						const problems = [...judgement.missing];
+						if (!fresh) problems.unshift(verdict ? "el veredicto del revisor es de un turno anterior: pedí la revisión de ESTE turno" : "falta la revisión del agente revisor (`evidence review`) para esta tarea");
+						else if (fresh.verdict !== "ok") problems.unshift(`el revisor dice que la prueba no alcanza: ${fresh.why || "sin detalle"}`);
+						if (!problems.length) {
+							await bumpEvidenceStat("reviewed").catch(() => null);
+							continue;
+						}
+						const key = `${session.id}:${task.id}`;
+						const attempt = (live.gateAttempts.get(key) ?? 0) + 1;
+						live.gateAttempts.set(key, attempt);
+						await bumpEvidenceStat("blocked").catch(() => null);
+						// Primera vez: el turno no cierra y el agente va a producir la prueba.
+						if (attempt < 2) throw new Error(`${describeGate(task, judgement, fresh, turnStart)}\n\nCuando tengas la prueba, volvé a llamar a \`task_review\`.`);
+						// Segunda vez sin prueba: se degrada, no se traba la sesión.
+						item.outcome = "parcial";
+						item.note = `sin prueba verificable: ${problems[0]}`.slice(0, 400);
+						await bumpEvidenceStat("degraded").catch(() => null);
+					}
 					for (const item of items) {
 						if (typeof item?.id !== "string") continue;
 						await updateTask(item.id, { outcome: item.outcome, note: item.note }).catch(() => null);
@@ -366,21 +419,23 @@ export function apply(ctx) {
 				findTurnTasks(session.id, turn)
 					.then((tasks) =>
 						Promise.all(
-							tasks.map((task) =>
-								updateTask(task.id, {
-									closeReason: reason,
-									closedAt: Date.now(),
-									...(cancelled ? { state: "cancelada" } : {}),
-									// Cierre automático si el agente no llamó a task_review:
-									// completado = ok; error = falló; cancelada = cancelada.
-									...(task.outcome
-										? {}
-										: {
-												outcome: cancelled ? "cancelada" : reason === "completed" ? "ok" : reason === "error" ? "falló" : "abierta",
-												note: cancelled ? "el usuario detuvo el turno" : "cierre automático (sin revisión del agente)",
-											}),
-								}),
-							),
+							tasks.map(async (task) => {
+								const patch = { closeReason: reason, closedAt: Date.now(), ...(cancelled ? { state: "cancelada" } : {}) };
+								if (!task.outcome && !cancelled) {
+									// Cierre automático: vale como ok solo si la prueba está en el log.
+									const probe = await evidenceOf(session, task, turn).catch(() => null);
+									const judgement = probe ? judgeEvidence(task, probe.evidence, { since: probe.turnStart }) : { ok: false, missing: ["no se pudo leer la evidencia del turno"] };
+									const verdict = probe ? await readVerdict(task.id, probe.turnStart).catch(() => null) : null;
+									const passed = judgement.ok && Boolean(verdict) && !verdict.stale && verdict.verdict === "ok";
+									await bumpEvidenceStat(passed ? "reviewed" : "autoClosed").catch(() => null);
+									patch.outcome = passed ? "ok" : "parcial";
+									patch.note = String(passed ? "cierre automático con prueba en el log" : `cierre automático sin prueba: ${judgement.missing?.[0] ?? "falta la revisión del revisor"}`).slice(0, 400);
+								} else if (!task.outcome) {
+									patch.outcome = "cancelada";
+									patch.note = "el usuario detuvo el turno";
+								}
+								await updateTask(task.id, patch).catch(() => null);
+							}),
 						),
 					)
 					.catch(() => undefined);
@@ -422,13 +477,15 @@ export function apply(ctx) {
 					"## Tareas y evidencia",
 					"Una tarea no es un turno: es el trabajo. Un turno puede abrir varias tareas y una tarea puede abarcar varios turnos.",
 					"Al empezar cada turno llamá a `task_plan` con UNA tarea: el título dice qué pidió el usuario (3 a 8 palabras) y `steps` son los pasos para cumplirlo. Una tarea es el pedido, no cada cosa suelta que hay que tocar: si el pedido es uno, la tarea es una y los detalles van en los pasos. El título lo elegís vos; nunca es el mensaje del usuario ni una palabra suelta como “continue”. Después trabajás; las herramientas están bloqueadas hasta que el pedido tenga nombre.",
-					"Si el mensaje es una continuación (“continue”, “dale”, “seguí”), no abras tarea nueva: seguí la tarea abierta y sumá ahí tu evidencia.",
+					"Si el mensaje es una continuación (“continue”, “dale”, “seguí”), no abras tarea nueva: seguí la tarea abierta y sumá ahí su evidencia.",
 					"Al terminar el trabajo, antes de tu respuesta final, llamá a `task_review` con el resultado de cada tarea de esta conversación: `ok` si la terminaste con prueba, `parcial` si quedó a medias, `falló` si no salió, `abierta` si sigue pendiente y `cancelada` si el usuario detuvo el turno, con una línea de qué pasó. Después decile al usuario qué quedó abierto o falló y qué sigue.",
-					"Una tarea no está terminada porque se tocaron archivos: está terminada cuando hay prueba que se pueda VER.",
-					"- Si el cambio se ve en pantalla, capturá la app real con `evidencia` (o `agent-seat screenshot`) y guardá la imagen bajo el proyecto o /tmp.",
-					"- Si hay tests o build, corrélos y mostrá cómo terminaron.",
-					"- Cerrá nombrando las rutas de las imágenes o videos y qué prueba cada una; la tarjeta de Evidencia las levanta del log de la sesión.",
-					"Sin captura ni prueba visual, la tarea queda sin evidencia visible.",
+					"`ok` no se cierra por palabra del agente: `task_review` mide la prueba contra el log del turno y devuelve error si falta. No es un trámite: si la compuerta rechaza, producí la prueba o cerrá como `parcial`.",
+					"La prueba tiene que ser de ESTA tarea: nada de capturas de otro turno, de otra sesión o de otro agente. Un antes/después con imágenes de cosas distintas no prueba nada.",
+					"- Interacción (tecla, clic, atajo, arrastre): GIF o video de la secuencia real. `evidencia grabar -- <comando>` o `evidencia iniciar/paso/cerrar`. Una foto fija no muestra que el tap cambie algo.",
+					"- UI, estilos, componentes: captura de la pantalla real después del cambio, con `evidencia` o `agent-seat screenshot`.",
+					"- Backend, CLI, datos: el comando que lo prueba terminando en 0 (test, build, curl, node). La salida con su exit code es la evidencia; no hace falta foto.",
+					"Antes de cerrar con `ok`, llamá a `subagent` con la skill `evidence review` en inglés: pasale el id de la tarea, la sesión, el turno y qué pidió el usuario. Ese agente abre los archivos y el video, decide si prueban ESE cambio y deja el veredicto en disco; su veredicto manda sobre el tuyo.",
+					"Sin prueba revisada, la tarea queda `parcial` y cuenta en la estadística de cierres sin evidencia.",
 				].join("\n"),
 			}),
 		"tasks: instrucciones de evidencia",

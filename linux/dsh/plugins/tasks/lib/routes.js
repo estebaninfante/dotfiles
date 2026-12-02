@@ -28,7 +28,7 @@ import { planBackfill } from "./backfill.js";
 import { assistantSummary, textOfMessage } from "./events.js";
 import { summarizeEvidence } from "./evidence.js";
 import { MAX_MEDIA_BYTES, enrichMedia, mediaInfo } from "./media.js";
-import { attachFile, createTask, deleteTask, detachFile, findLatestTask, findTurnTask, getTask, listTasks, taskTurns, updateTask } from "./store.js";
+import { attachFile, createTask, deleteTask, detachFile, evidenceStats, findLatestTask, findTurnTask, getTask, listTasks, taskTurns, updateTask } from "./store.js";
 
 const MAX_BODY = 64 * 1024;
 const SESSION_ID = /^[A-Za-z0-9:._-]{8,160}$/;
@@ -491,7 +491,8 @@ function routes(ctx, live) {
 				const snapshot = await ctx.sessionQuery.readSession(sessionId);
 				const events = turn === null ? snapshot.events : snapshot.events.filter((event) => Number(event.data?.turn) === turn);
 				const evidence = await enrichMedia(summarizeEvidence(events, { cwd: snapshot.session?.cwd ?? null }));
-				sendJson(res, 200, { sessionId, turn, title: snapshot.session?.title ?? null, evidence });
+				const gate = await evidenceStats().catch(() => ({}));
+				sendJson(res, 200, { sessionId, turn, title: snapshot.session?.title ?? null, evidence, gate });
 			},
 		},
 		{

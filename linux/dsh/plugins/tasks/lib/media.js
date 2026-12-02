@@ -39,7 +39,7 @@ export async function readableMedia(path) {
 	try {
 		const details = await stat(info.path);
 		if (!details.isFile() || details.size <= 0 || details.size > MAX_MEDIA_BYTES) return null;
-		return { ...info, bytes: details.size, url: `/tasks/media?path=${encodeURIComponent(info.path)}` };
+		return { ...info, bytes: details.size, mtimeMs: details.mtimeMs, url: `/tasks/media?path=${encodeURIComponent(info.path)}` };
 	} catch {
 		return null;
 	}

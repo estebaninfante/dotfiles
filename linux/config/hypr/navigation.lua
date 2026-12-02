@@ -259,48 +259,63 @@ if plugin ~= nil then
         end
     end)
 
-    -- PrintScreen con la grilla abierta. El evento de teclado corre antes de
-    -- los binds, así que acá se saca el submap de hyprexpo y se congela la
-    -- grilla (grid-shot). El submap se cambia a propósito: si sigue en
-    -- `hyprexpo`, el catchall de ese submap resetea y la grilla arranca a caerse
-    -- justo cuando grim la está congelando (la foto sale con la grilla a medio
-    -- caer y el usuario ve "se traba y se teletransporta"). Los binds por nombre
-    -- del submap no sirven: esa tabla no dispara, el catchall es lo único que
-    -- corre (reporte del usuario, 01/12).
+    -- PrintScreen es SIEMPRE una captura, en cualquier parte del sistema y en
+    -- cualquier estado: congela la pantalla tal como está en ese instante
+    -- (escritorio, grilla abierta o grilla a medio abrir) y abre capture-menu
+    -- sobre esa foto. No depende de que la grilla ya esté puesta.
+    --
+    -- El evento de teclado corre antes del despacho de binds, y el submap de
+    -- paso (`captura-grilla`) es lo que evita dos cosas: que el catchall de
+    -- hyprexpo resetee y tire la grilla al piso mientras grim la congela, y que
+    -- el bind global de Print dispare una segunda captura.
     local PRINT_KEYCODE = 107 -- XKB KEY_SYSRQ = evdev 99 + 8
-    -- Submap de paso: sin catchall, la tecla que lo saca de hyprexpo no dispara
-    -- el reset que tira la grilla al piso mientras grim la congela. Lleva un
-    -- bind de Print vacío para que el submap exista (un submap sin binds no se
-    -- puede activar) y para comerse la tecla si la tabla sí está viva.
     hl.define_submap("captura-grilla", function()
+        -- Bind vacío: un submap sin binds no se puede activar. Además se come la
+        -- tecla si la tabla del submap llegara a estar viva.
         hl.bind("Print", function() end)
     end)
-    local function captura_grilla()
+    local function captura_pantalla()
+        local prev = hl.get_current_submap()
+        if prev == "captura-grilla" or prev == "hyprexpo" then prev = "default" end
+        -- Frena el hold de Súper: si no, la grilla termina de abrirse DESPUÉS
+        -- del congelado y aparece encima del overlay (reporte del usuario: con
+        -- Súper apretado "no pasaba nada" y la grilla salía al rato).
+        expo_hold_cancel_timer()
+        expo_hold.suppressed = true
+        expo_hold.open = false
+        if expo_fly then
+            if expo_fly.commit then expo_fly.commit:set_enabled(false); expo_fly.commit = nil end
+            expo_fly.open = false
+            expo_fly.sel = nil
+            expo_fly.want = nil
+            expo_fly.pending = false
+            expo_fly.deliberate = false
+        end
         hl.dispatch(hl.dsp.submap("captura-grilla"))
-        hl.exec_cmd("~/.local/bin/grid-shot")
-        -- Red de seguridad: si grid-shot no llega a cerrar la grilla (grim sin
-        -- imagen, script roto), el teclado no queda encerrado en el submap de
-        -- paso. Para esa altura el submap ya volvió a default y no hace nada.
+        hl.exec_cmd("~/.local/bin/grid-shot '" .. prev .. "'")
+        -- Red de seguridad: si grid-shot no llega a devolver el submap, el
+        -- teclado no queda encerrado en el submap de paso. `default` sólo se
+        -- alcanza con `reset`; no es un submap registrado al que se pueda saltar.
         hl.timer(function()
             if hl.get_current_submap() == "captura-grilla" then
-                hl.dispatch(hl.dsp.submap("reset"))
+                hl.dispatch(hl.dsp.submap(prev == "default" and "reset" or prev))
             end
         end, { timeout = 2500, type = "oneshot" })
     end
     -- Expuestas para scripts y para reproducir el flujo sin teclado:
     -- `hyprctl eval 'cierra_grilla()'` (lo usa grid-shot), `'abre_grilla()'` y
-    -- `'captura_grilla()'` (lo mismo que apretar Print en la grilla). Van por
-    -- eval porque la forma legacy `hyprctl dispatch <dispatcher> <args>` con
-    -- config Lua interpreta los argumentos como código, y el plugin no tiene
+    -- `'captura_pantalla()'` (lo mismo que apretar Print, en cualquier estado).
+    -- Van por eval porque la forma legacy `hyprctl dispatch <dispatcher> <args>`
+    -- con config Lua interpreta los argumentos como código, y el plugin no tiene
     -- dispatcher Lua para expo.
     _G.cierra_grilla = function() if plugin ~= nil then pcall(plugin.expo, "close") end end
     _G.abre_grilla = function() if plugin ~= nil then pcall(plugin.expo, "open") end end
-    _G.captura_grilla = captura_grilla
+    _G.captura_pantalla = captura_pantalla
+    _G.captura_grilla = captura_pantalla
     hl.on("input.keyboard.key", function(keycode, _time, state)
         if state ~= 1 then return end
         if keycode ~= PRINT_KEYCODE then return end
-        if hl.get_current_submap() ~= "hyprexpo" then return end
-        captura_grilla()
+        captura_pantalla()
     end)
 
     hl.on("keybinds.submap", function(name)

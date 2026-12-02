@@ -58,6 +58,12 @@
 - Evidencia de UI: `evidencia iniciar/paso/cerrar` o `evidencia grabar -- <comando>`.
 
 ## Evidencia
+- Cerrar `ok` exige prueba verificable: sin prueba, `task_review` devuelve error y la tarea queda parcial.
+- Interacción (tecla, clic, atajo, arrastre): GIF o video de la secuencia. Una foto fija no prueba nada.
+- UI, estilos, componentes: captura de la pantalla real después del cambio.
+- Backend, CLI, datos: el comando que lo prueba terminando en 0 (test, build, curl, node).
+- La prueba tiene que ser de ESA tarea: nada reciclado de otro turno, de otra sesión ni de otro agente.
+- Antes de `task_review` con `ok`, un agente aparte la revisa con la skill `evidence-review` (en inglés); su veredicto manda.
 - Para varios pasos usá `evidencia`: `evidencia iniciar`, `evidencia paso "…"` (silencioso), `evidencia cerrar` → imprime `gif=` y `hoja=`.
 - Leé **solo la hoja de contactos**, no cada captura: una imagen en vez de N.
 - Secuencia completa en una sola llamada: `evidencia grabar -- <comando>` → video + gif + hoja.

@@ -103,6 +103,9 @@ function checkClaims(declaration, touched) {
 
 /** @returns evidencia lista para la UI, sin campos internos del log. */
 export function summarizeEvidence(events, options = {}) {
+	// Una tarea abarca turnos concretos: lo de otro turno es de otro pedido.
+	const only = options.turns instanceof Set ? options.turns : new Set(Array.isArray(options.turns) ? options.turns.filter((turn) => Number.isSafeInteger(turn)) : []);
+	const scoped = only.size > 0;
 	const calls = new Map();
 	const files = new Map();
 	const commands = [];
@@ -116,6 +119,7 @@ export function summarizeEvidence(events, options = {}) {
 
 	for (const event of Array.isArray(events) ? events : []) {
 		if (!event || typeof event.type !== "string") continue;
+		if (scoped && !only.has(Number(event.data?.turn))) continue;
 		if (event.type === "tool/call") {
 			const callId = String(event.data?.callId ?? "");
 			if (!callId) continue;

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tasks in the hover card",
+    "description": "The card shown when hovering a conversation lists that agent's tasks with each task's state."
+  }
+}

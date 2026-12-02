@@ -1,0 +1,11 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Tarjeta de conversación (globo) con una lista de tareas adentro. -->
+  <rect x="5" y="7" width="26" height="19" rx="5" fill="#484C54" />
+  <path d="M12 26l-2.5 4.5 6-4.5z" fill="#484C54" />
+  <rect x="10" y="12" width="4" height="2" rx="1" fill="#3FB950" />
+  <rect x="16" y="12" width="11" height="2" rx="1" fill="#E6E7EA" />
+  <rect x="10" y="17" width="4" height="2" rx="1" fill="#8A8F99" />
+  <rect x="16" y="17" width="8" height="2" rx="1" fill="#B9BDC6" />
+  <rect x="10" y="22" width="4" height="2" rx="1" fill="#8A8F99" />
+  <rect x="16" y="22" width="10" height="2" rx="1" fill="#B9BDC6" />
+</svg>

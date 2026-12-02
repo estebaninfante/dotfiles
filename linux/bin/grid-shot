@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Captura la GRILLA de hyprexpo con la grilla abierta y la abre en capture-menu
-# para elegir zona y dibujar encima.
+# La captura de PrintScreen: congela la pantalla en el instante del atajo y
+# abre capture-menu sobre esa foto. Con la grilla de hyprexpo abierta (o
+# abriéndose) la foto la incluye tal como está en ese momento.
 #
 # Por qué en este orden:
 #   1. grim congela la pantalla MIENTRAS la grilla está dibujada. Es el único
@@ -8,17 +9,18 @@
 #      capturar (el escritorio es otra cosa).
 #   2. recién ahí se cierra el overview. El submap `hyprexpo` tiene un catchall
 #      que se come cualquier tecla: con la grilla abierta, el overlay no podría
-#      ni cerrarse con Escape ni usar sus atajos.
+#      ni cerrarse con Escape ni usar sus atajos. Si no hay grilla abierta este
+#      paso no hace nada.
 #   3. capture-menu levanta el overlay sobre ESE frame (CAPTURE_MENU_FRAME), sin
-#      volver a congelar: así lo que se elige/dibuja es la grilla, no el
-#      escritorio que quedó detrás.
+#      volver a congelar: así lo que se elige/dibuja es la foto del atajo.
 #
 # El PNG final sale de capture-menu como cualquier otra captura (Pictures +
-# portapapeles). Se usa desde PrintScreen dentro de la grilla (navigation.lua).
+# portapapeles). Se usa desde PrintScreen (navigation.lua), en cualquier
+# estado del escritorio.
 #
 # run.log deja el rastro de cada paso: si el archivo no existe, el atajo ni
-# siquiera entró (el submap hyprexpo se comió la tecla) y el problema está en
-# navigation.lua, no acá.
+# siquiera entró (lo comió un submap) y el problema está en navigation.lua, no
+# acá.
 set -uo pipefail
 
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/grid-shot"
@@ -60,28 +62,52 @@ if [[ -n ${GRID_SHOT_FRAME_OUT:-} ]]; then
     exit 0
 fi
 
-# Submap de vuelta a default: sin esto el catchall de hyprexpo se traga las
-# teclas del overlay (Escape, Ctrl+C, los atajos de la barra).
+# Submap al que hay que volver después de la captura (lo pasa navigation.lua:
+# el que estaba activo antes del atajo). Default: el de siempre.
+volver="${1:-default}"
+[[ $volver =~ ^[A-Za-z0-9_-]+$ ]] || volver="default"
+
+# Sin esto el catchall de hyprexpo se traga las teclas del overlay (Escape,
+# Ctrl+C, los atajos de la barra).
 # La forma legacy `hyprctl dispatch <dispatcher> <args>` NO sirve con config Lua
 # (interpreta los argumentos como código y tira "function arguments expected"),
 # y no hay dispatcher Lua para el plugin: se cierra por el binding expuesto en
 # navigation.lua. Con la forma legacy la grilla quedaba abierta detrás del
-# overlay.
+# overlay. Si la grilla no estaba abierta, el dispatcher no hace nada.
+abierta=no
+[[ $(hyprctl submap 2>/dev/null) == "hyprexpo" ]] && abierta=si
 hyprctl eval 'cierra_grilla()' >/dev/null 2>&1 || true
-log "expo close enviado (submap=$(hyprctl submap 2>/dev/null))"
+log "expo close enviado (grilla_abierta=$abierta submap=$(hyprctl submap 2>/dev/null))"
 
-# El overview, al cerrarse, devuelve el submap que había antes de abrirse
-# (`default`): eso es lo que se espera acá. Mientras tanto el submap quedó en
-# `captura-grilla` (vacío, sin catchall), así que ninguna tecla lo resetea ni
-# tira abajo la grilla antes de que grim termine. Si no vuelve en poco más de
-# un segundo, se resetea a mano para no dejar el teclado en un submap raro.
-for _ in $(seq 1 120); do
-    [[ $(hyprctl submap 2>/dev/null) == "default" ]] && break
+# El overview, al cerrarse, devuelve el submap que había antes de abrirse.
+# Mientras se cierra, el submap está en `captura-grilla` (sin catchall), así que
+# ninguna tecla tira la grilla abajo antes de tiempo. Después se vuelve al
+# submap que había ANTES del atajo: si era `dictado` u otro, se respeta.
+for _ in $(seq 1 100); do
+    [[ $(hyprctl submap 2>/dev/null) != "hyprexpo" ]] && break
     sleep 0.01
 done
-hyprctl dispatch 'hl.dsp.submap("reset")' >/dev/null 2>&1 || true
-sleep 0.08
-log "submap final=$(hyprctl submap 2>/dev/null)"
+# `default` no es un submap registrado: se sale con `reset`. Los con nombre se
+# ponen por nombre. Se reintenta porque el plugin puede estar cerrando el
+# overview en paralelo y pisar el cambio.
+for _ in $(seq 1 25); do
+    [[ $(hyprctl submap 2>/dev/null) == "$volver" ]] && break
+    if [[ $volver == default ]]; then
+        hyprctl dispatch 'hl.dsp.submap("reset")' >/dev/null 2>&1 || true
+    else
+        hyprctl dispatch "hl.dsp.submap(\"$volver\")" >/dev/null 2>&1 || true
+    fi
+    sleep 0.02
+done
+# Si el submap de vuelta no existía (dictado que terminó, etc.), se sale igual:
+# el teclado no puede quedar encerrado en el submap de paso.
+if [[ $(hyprctl submap 2>/dev/null) == "captura-grilla" ]]; then
+    hyprctl dispatch 'hl.dsp.submap("reset")' >/dev/null 2>&1 || true
+fi
+# Con la grilla abierta hay animación de cierre: el overlay no puede mapearse
+# encima (queda sin foco y se come las teclas). Sin grilla, no se espera nada.
+[[ $abierta == si ]] && sleep 0.26
+log "submap final=$(hyprctl submap 2>/dev/null) (vuelve a $volver)"
 
 export CAPTURE_MENU_FRAME="$frame"
 log "exec capture-menu"
