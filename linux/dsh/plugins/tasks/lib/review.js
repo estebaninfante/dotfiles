@@ -25,13 +25,16 @@ const INTERACTION =
 const VISUAL =
 	/\b(ui|pantalla[s]?|screen|dise\w+|css|bot[óo]n\w*|men[úu]\w*|sidebar\w*|layout|colou?r\w*|tipograf\w*|fuente[s]?|componente[s]?|app|ventana[s]?|modal\w*|panel\w*|tema|estilos?|interfaz|frontend|iconos?|visual|render\w*|header|encabezado|footer|tarjeta[s]?|cards?|lista[s]?|tabla[s]?|grilla|grid|barra[s]?|carrusel|transici\w+|animaci\w+|sombra[s]?|borde[s]?|logo|banner|hero|landing|formulario[s]?|input[s]?|dropdown|tooltip|popover|di[áa]logo[s]?|toast|notificaci\w*)\b/i;
 
-const UI_FILE = /\.(?:tsx|jsx|mjs|cjs|vue|svelte|css|scss|sass|less|html|astro|mdx|svg)$/i;
+// Archivos de interfaz: si la tarea solo tocó estos, el trabajo se ve en pantalla.
+// `.js`/`.mjs`/`.cjs` quedan afuera a propósito: son código suelto, no UI.
+const UI_FILE = /\.(?:tsx|jsx|vue|svelte|css|scss|sass|less|html|astro|mdx|svg)$/i;
 const MOTION = /\.(?:gif|mp4|webm|mov|mkv|avi)$/i;
 const UI_RUN = /\b(?:npm|pnpm|yarn|bun)\s+run\s+(?:dev|start|preview|serve)\b|\bvite\b|\bnext\s+dev\b|\bplaywright\b|\bpuppeteer\b/i;
 // Un comando que prueba algo: corre el código, los tests o la API y termina en 0.
 const PROOF =
 	/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|tests|check|lint|typecheck|build|e2e|verify|start)\b|\b(?:pytest|vitest|jest|tsc|svelte-check|vue-tsc|go\s+(?:test|build)|cargo\s+(?:test|build|run)|node\s+(?:--test|-e|--input-type)|deno\s+(?:test|run)|bun\s+test|make\s+(?:test|check))\b|\b(?:curl|http|httpie|wget|psql|sqlite3|redis-cli|ffprobe|mediainfo|impeccable)\b/i;
-// Comandos que no prueban nada: solo listan o navegan.
+// Comandos que no prueban nada: solo listan o navegan. Se leen para no confundir
+// una exploración que falla con una prueba que falló.
 const INSPECT = /^\s*(?:ls|cd|pwd|find|rg|grep|cat|head|tail|wc|file|stat|du|df|which|type|echo|git\s+(?:status|log|diff|show))\b/i;
 
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{5,119}$/;

@@ -335,6 +335,8 @@ export function apply(ctx) {
 							continue;
 						}
 						const key = `${session.id}:${turn}:${task.id}`;
+						// Un intento: se corrige y se vuelve. Dos: la tarea queda parcial
+						// con la nota de qué faltó, para no trabar la sesión.
 						const attempt = (live.gateAttempts.get(key) ?? 0) + 1;
 						live.gateAttempts.set(key, attempt);
 						await bumpEvidenceStat("blocked").catch(() => null);

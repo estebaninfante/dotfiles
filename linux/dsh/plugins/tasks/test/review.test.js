@@ -95,6 +95,11 @@ test("correr evidencia no vuelve visual una tarea de código", () => {
 	assert.equal(classifyTask(TASK("Arreglar el candado del plugin"), evidence({ files, commands })), "backend");
 });
 
+test("un .mjs de prueba no vuelve visual una tarea de backend", () => {
+	const files = [{ path: "/tmp/demo.mjs", action: "creado" }];
+	assert.equal(classifyTask(TASK("Arreglar el candado del plugin"), evidence({ files })), "backend");
+});
+
 test("id de tarea inválido no arma ruta", () => {
 	assert.throws(() => verdictPath("../../etc/passwd"), /inválido/);
 });

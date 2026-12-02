@@ -10,6 +10,12 @@
  * carpeta, filtrado por sesión. Se lee una vez por carpeta cada 15 s: el
  * hover se repite todo el tiempo y el endpoint lista tareas, no la sesión.
  *
+ * Cada tarea va en su propia tarjeta con un ícono por estado (el mismo del
+ * harness, no un punto): tilde verde cerrada, ojo ámbar por revisar, carga
+ * azul en curso, triángulo rojo fallada, raya gris cancelada y cola gris
+ * abierta. La palabra del estado queda en el tooltip y para lectores de
+ * pantalla; si el set de íconos no está, la tarjeta muestra la palabra.
+ *
  * Si el agente no tiene tareas (o el endpoint no está), no agrega nada: la
  * tarjeta queda como estaba.
  */
@@ -23,9 +29,25 @@ window.__ModuleLoader__.load({
 		const React = require("react");
 		const h = React.createElement;
 		const { useEffect, useState } = React;
+		/** Los íconos son del paquete de primitivas: si falta, cae a la palabra. */
+		let primitives = null;
+		try {
+			primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+		} catch (error) {
+			primitives = null;
+		}
 
 		/** Los estados que más piden atención van arriba. */
 		const RANK = { "en curso": 0, "por revisar": 1, abierta: 2, fallada: 3, cancelada: 4, cerrada: 5 };
+		/** Cada estado tiene su ícono y su color; el texto queda de respaldo. */
+		const LOOK = {
+			"en curso": { icon: "IconLoadingOutlineRegular", tone: "run" },
+			"por revisar": { icon: "IconEyeOutlineRegular", tone: "wait" },
+			abierta: { icon: "IconQueueOutlineRegular", tone: "idle" },
+			fallada: { icon: "IconWarningTriangleOutlineRegular", tone: "bad" },
+			cancelada: { icon: "IconCloseOutlineRegular", tone: "idle" },
+			cerrada: { icon: "IconCheckCircleOutlineRegular", tone: "ok" },
+		};
 		/** Cuántas tareas entran en la tarjeta antes del "+N más". */
 		const MAX_VISIBLE = 6;
 		const CACHE_MS = 15000;
@@ -34,13 +56,21 @@ window.__ModuleLoader__.load({
 		const cache = new Map();
 
 		const CSS = [
-			".dsh-ht{display:flex;flex-direction:column;gap:3px;min-width:0;max-width:100%}",
+			".dsh-ht{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%}",
 			".dsh-ht-head{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-tertiary,#8b8f98)}",
-			".dsh-ht-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:1px;min-width:0}",
-			".dsh-ht-row{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px;line-height:18px}",
-			".dsh-ht-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-hovercard-label-secondary,#b9bdc6)}",
-			".dsh-ht-state{flex:none;color:var(--dsw-alias-hovercard-label-tertiary,#8b8f98)}",
-			".dsh-ht-state[data-bad=\"1\"]{color:var(--dsw-alias-state-error-primary,#f2777a)}",
+			".dsh-ht-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;min-width:0}",
+			".dsh-ht-card{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:7px 9px;",
+			"border:1px solid var(--dsw-alias-border-l2,#3b3e46);border-radius:9px}",
+			".dsh-ht-icon{flex:none;display:grid;place-items:center;width:16px;height:16px;margin-top:1px;",
+			"color:var(--dsw-alias-hovercard-label-tertiary,#8b8f98)}",
+			".dsh-ht-icon[data-tone=\"ok\"]{color:var(--dsw-alias-state-success-primary,#3fb950)}",
+			".dsh-ht-icon[data-tone=\"wait\"]{color:var(--dsw-alias-state-warn-primary,#d9a13b)}",
+			".dsh-ht-icon[data-tone=\"bad\"]{color:var(--dsw-alias-state-error-primary,#f2777a)}",
+			".dsh-ht-icon[data-tone=\"run\"]{color:var(--dsw-alias-state-business-primary,#6ea8fe)}",
+			".dsh-ht-title{min-width:0;font-size:12px;line-height:16px;overflow:hidden;",
+			"color:var(--dsw-alias-hovercard-label-secondary,#b9bdc6);display:-webkit-box;",
+			"-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}",
+			".dsh-ht-state{min-width:0;font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-tertiary,#8b8f98)}",
 			".dsh-ht-more{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-tertiary,#8b8f98)}",
 		].join("");
 
@@ -119,21 +149,29 @@ window.__ModuleLoader__.load({
 					h(
 						"ul",
 						{ className: "dsh-ht-list" },
-						visible.map((task) =>
-							h(
+						visible.map((task) => {
+							const status = String(task.status ?? task.state ?? "");
+							const look = LOOK[status] ?? null;
+							const Icon = look !== null && primitives !== null ? primitives[look.icon] : null;
+							return h(
 								"li",
-								{ key: String(task.id), className: "dsh-ht-row" },
+								{ key: String(task.id), className: "dsh-ht-card", "data-status": status },
+								Icon !== null && Icon !== undefined
+									? h(
+										"span",
+										{
+											className: "dsh-ht-icon",
+											"data-tone": look.tone,
+											role: "img",
+											"aria-label": status,
+											title: status,
+										},
+										h(Icon, { size: 14 }),
+									)
+									: h("span", { className: "dsh-ht-state" }, status),
 								h("span", { className: "dsh-ht-title", title: task.title ?? "" }, task.title ?? ""),
-								h(
-									"span",
-									{
-										className: "dsh-ht-state",
-										"data-bad": task.status === "fallada" ? "1" : undefined,
-									},
-									task.status ?? task.state ?? "",
-								),
-							),
-						),
+							);
+						}),
 					),
 					hidden > 0 ? h("div", { className: "dsh-ht-more" }, `+${hidden} más`) : null,
 				);

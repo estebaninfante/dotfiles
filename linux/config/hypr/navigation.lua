@@ -292,7 +292,15 @@ if plugin ~= nil then
             expo_fly.deliberate = false
         end
         hl.dispatch(hl.dsp.submap("captura-grilla"))
+        -- Sin animaciones el overview se va de una. Con la animación de cierre
+        -- (~300 ms) la grilla se ve caer encima del overlay y da la sensación de
+        -- que la captura tarda, aunque la foto ya esté congelada (reporte del
+        -- usuario, 01/12). Se prenden de nuevo en cuanto terminó el cierre.
+        hl.config({ animations = { enabled = false } })
         hl.exec_cmd("~/.local/bin/grid-shot '" .. prev .. "'")
+        hl.timer(function()
+            hl.config({ animations = { enabled = true } })
+        end, { timeout = 500, type = "oneshot" })
         -- Red de seguridad: si grid-shot no llega a devolver el submap, el
         -- teclado no queda encerrado en el submap de paso. `default` sólo se
         -- alcanza con `reset`; no es un submap registrado al que se pueda saltar.

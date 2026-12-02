@@ -74,39 +74,29 @@ volver="${1:-default}"
 # y no hay dispatcher Lua para el plugin: se cierra por el binding expuesto en
 # navigation.lua. Con la forma legacy la grilla quedaba abierta detrás del
 # overlay. Si la grilla no estaba abierta, el dispatcher no hace nada.
-abierta=no
-[[ $(hyprctl submap 2>/dev/null) == "hyprexpo" ]] && abierta=si
+# El handler apagó las animaciones, así que el overview desaparece de una: no
+# hay animación de cierre que tapar ni que esperar (antes había un `sleep 0.26`
+# acá y era justamente el "la captura tarda").
 hyprctl eval 'cierra_grilla()' >/dev/null 2>&1 || true
-log "expo close enviado (grilla_abierta=$abierta submap=$(hyprctl submap 2>/dev/null))"
+log "expo close enviado (submap=$(hyprctl submap 2>/dev/null))"
 
 # El overview, al cerrarse, devuelve el submap que había antes de abrirse.
-# Mientras se cierra, el submap está en `captura-grilla` (sin catchall), así que
-# ninguna tecla tira la grilla abajo antes de tiempo. Después se vuelve al
-# submap que había ANTES del atajo: si era `dictado` u otro, se respeta.
-for _ in $(seq 1 100); do
-    [[ $(hyprctl submap 2>/dev/null) != "hyprexpo" ]] && break
-    sleep 0.01
-done
-# `default` no es un submap registrado: se sale con `reset`. Los con nombre se
-# ponen por nombre. Se reintenta porque el plugin puede estar cerrando el
-# overview en paralelo y pisar el cambio.
-for _ in $(seq 1 25); do
+# Después se vuelve al submap que había ANTES del atajo: si era `dictado` u
+# otro, se respeta. `default` no es un submap registrado: se sale con `reset`.
+for _ in $(seq 1 5); do
     [[ $(hyprctl submap 2>/dev/null) == "$volver" ]] && break
     if [[ $volver == default ]]; then
         hyprctl dispatch 'hl.dsp.submap("reset")' >/dev/null 2>&1 || true
     else
         hyprctl dispatch "hl.dsp.submap(\"$volver\")" >/dev/null 2>&1 || true
     fi
-    sleep 0.02
+    sleep 0.01
 done
 # Si el submap de vuelta no existía (dictado que terminó, etc.), se sale igual:
 # el teclado no puede quedar encerrado en el submap de paso.
 if [[ $(hyprctl submap 2>/dev/null) == "captura-grilla" ]]; then
     hyprctl dispatch 'hl.dsp.submap("reset")' >/dev/null 2>&1 || true
 fi
-# Con la grilla abierta hay animación de cierre: el overlay no puede mapearse
-# encima (queda sin foco y se come las teclas). Sin grilla, no se espera nada.
-[[ $abierta == si ]] && sleep 0.26
 log "submap final=$(hyprctl submap 2>/dev/null) (vuelve a $volver)"
 
 export CAPTURE_MENU_FRAME="$frame"
