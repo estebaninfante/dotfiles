@@ -33,9 +33,6 @@ const UI_RUN = /\b(?:npm|pnpm|yarn|bun)\s+run\s+(?:dev|start|preview|serve)\b|\b
 // Un comando que prueba algo: corre el código, los tests o la API y termina en 0.
 const PROOF =
 	/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|tests|check|lint|typecheck|build|e2e|verify|start)\b|\b(?:pytest|vitest|jest|tsc|svelte-check|vue-tsc|go\s+(?:test|build)|cargo\s+(?:test|build|run)|node\s+(?:--test|-e|--input-type)|deno\s+(?:test|run)|bun\s+test|make\s+(?:test|check))\b|\b(?:curl|http|httpie|wget|psql|sqlite3|redis-cli|ffprobe|mediainfo|impeccable)\b/i;
-// Comandos que no prueban nada: solo listan o navegan. Se leen para no confundir
-// una exploración que falla con una prueba que falló.
-const INSPECT = /^\s*(?:ls|cd|pwd|find|rg|grep|cat|head|tail|wc|file|stat|du|df|which|type|echo|git\s+(?:status|log|diff|show))\b/i;
 
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{5,119}$/;
 
