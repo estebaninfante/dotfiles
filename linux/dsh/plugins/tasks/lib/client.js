@@ -534,6 +534,8 @@ window.__ModuleLoader__.load({
 			const [collapsed, setCollapsed] = useState(() => new Set());
 			const [order, setOrder] = useState("nuevas");
 			const [grouped, setGrouped] = useState(false);
+			const listRef = React.useRef(null);
+			const autoFocused = React.useRef(false);
 
 			const load = React.useCallback(async () => {
 				try {
@@ -616,6 +618,16 @@ window.__ModuleLoader__.load({
 				}
 				event.preventDefault();
 			};
+
+			/**
+			 * Al entrar a la vista, el foco arranca en la lista: con el mando
+			 * no hace falta Tabear, la primera flecha ya entra a la primera tarea.
+			 */
+			useEffect(() => {
+				if (autoFocused.current || !tasks.length) return;
+				autoFocused.current = true;
+				listRef.current?.focus({ preventScroll: true });
+			}, [tasks.length]);
 
 			const change = async (task, state) => {
 				setBusy(true);
@@ -780,6 +792,7 @@ window.__ModuleLoader__.load({
 								{
 									className: "tsk-list",
 									tabIndex: 0,
+									ref: listRef,
 									role: "list",
 									"aria-label": "Tareas de la conversación",
 									onKeyDown: onListKeys,
