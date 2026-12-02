@@ -73,6 +73,9 @@ window.__ModuleLoader__.load({
 			".tsk-form{margin:6px 0 8px;padding:14px 0 16px;border-top:1px solid var(--dsw-alias-border-l1,#2c2f36)}",
 			".tsk-input{box-sizing:border-box;width:100%;margin:0 0 10px;padding:7px 9px;border:1px solid var(--dsw-alias-border-l2,#3b3e46);border-radius:7px;background:var(--dsw-specific-input-major,#202226);color:var(--dsw-alias-label-primary,#ececf1);font:inherit;font-size:13px}",
 			".tsk-note{margin:12px 0 0;font-size:12px;line-height:1.55;color:var(--dsw-alias-label-tertiary,#9a9aa3)}.tsk-error{margin:10px 0 0;font-size:12px;color:var(--dsw-alias-state-danger-primary,#f2777a)}",
+			// Foco de la tarjeta: llega con flechas (o el mando) y se tiene que ver.
+			".tsk-card{scroll-margin:20px}.tsk-card:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#6ea8fe);outline-offset:2px;border-color:var(--dsw-alias-state-business-primary,#6ea8fe)}",
+			".tsk-list:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#6ea8fe);outline-offset:4px;border-radius:12px}",
 			"@media (max-width:640px){.tsk-wrap{padding:20px 18px 88px}.tsk-head{flex-direction:column;gap:10px}.tsk-row{flex-direction:column;align-items:flex-start;gap:4px}}",
 		].join("\n");
 
@@ -387,7 +390,7 @@ window.__ModuleLoader__.load({
 			const [stateOpen, setStateOpen] = useState(false);
 			return h(
 				"div",
-				{ className: "tsk-card" },
+				{ className: "tsk-card", tabIndex: -1, "data-task": task.id },
 				h(
 					"div",
 					{ className: "tsk-row" },
@@ -568,6 +571,52 @@ window.__ModuleLoader__.load({
 				return (b.turn ?? 0) - (a.turn ?? 0);
 			});
 
+			/**
+			 * Teclado y mando (el D-pad del mando llega como flechas): las
+			 * tarjetas se recorren con arriba/abajo, se abren con derecha y se
+			 * cierran con izquierda, y Enter entra a la tarea (salta al mensaje
+			 * que la originó). Sin flechas, la vista se scrollea como siempre.
+			 */
+			const onListKeys = (event) => {
+				if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+				const list = event.currentTarget;
+				const cards = Array.from(list.querySelectorAll(".tsk-card"));
+				if (!cards.length) return;
+				const card = event.target instanceof Element ? event.target.closest(".tsk-card") : null;
+				const at = card ? cards.indexOf(card) : -1;
+				const go = (index) => {
+					const next = cards[Math.max(0, Math.min(cards.length - 1, index))];
+					next.focus();
+					next.scrollIntoView({ block: "nearest" });
+				};
+				const toggleOf = () => (card ? card.querySelector(".tsk-toggle") : null);
+				switch (event.key) {
+					case "ArrowDown": go(at + 1); break;
+					case "ArrowUp": if (at <= 0) list.focus(); else go(at - 1); break;
+					case "Home": go(0); break;
+					case "End": go(cards.length - 1); break;
+					case "ArrowRight": case "+": {
+						const toggle = toggleOf();
+						if (toggle && toggle.getAttribute("aria-expanded") === "false") toggle.click();
+						break;
+					}
+					case "ArrowLeft": case "-": {
+						const toggle = toggleOf();
+						if (toggle && toggle.getAttribute("aria-expanded") === "true") toggle.click();
+						break;
+					}
+					case "Enter": {
+						// Sólo cuando el foco está en la tarjeta, no en sus botones.
+						if (card === null || event.target !== card) return;
+						const title = card.querySelector(".tsk-title");
+						if (title) title.click();
+						break;
+					}
+					default: return;
+				}
+				event.preventDefault();
+			};
+
 			const change = async (task, state) => {
 				setBusy(true);
 				try {
@@ -728,7 +777,13 @@ window.__ModuleLoader__.load({
 					tasks.length
 						? h(
 								"div",
-								{ className: "tsk-list" },
+								{
+									className: "tsk-list",
+									tabIndex: 0,
+									role: "list",
+									"aria-label": "Tareas de la conversación",
+									onKeyDown: onListKeys,
+								},
 								sorted.map((task) =>
 									h(TaskCard, {
 										key: task.id,
