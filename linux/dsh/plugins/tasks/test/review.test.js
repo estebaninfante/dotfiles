@@ -69,6 +69,32 @@ test("veredicto inexistente se lee como null", async () => {
 	assert.equal(await readVerdict("no-existe-1234"), null);
 });
 
+test("un grep que falla no invalida un cierre con prueba", () => {
+	const files = [{ path: "/p/server.ts", action: "modificado" }];
+	const commands = [
+		{ command: "grep -n TODO app.ts", exitCode: 1 },
+		{ command: "npm test", exitCode: 0 },
+	];
+	const result = judgeEvidence(TASK("Endpoint de salud responde 200"), evidence({ files, commands }), { since: 100 });
+	assert.equal(result.ok, true, JSON.stringify(result.missing));
+});
+
+test("el último comando de prueba es el que cuenta", () => {
+	const files = [{ path: "/p/server.ts", action: "modificado" }];
+	const commands = [
+		{ command: "npm test", exitCode: 1 },
+		{ command: "npm test", exitCode: 0 },
+	];
+	const result = judgeEvidence(TASK("Endpoint de salud responde 200"), evidence({ files, commands }), { since: 100 });
+	assert.equal(result.ok, true, JSON.stringify(result.missing));
+});
+
+test("correr evidencia no vuelve visual una tarea de código", () => {
+	const files = [{ path: "/p/lib/plugin.js", action: "modificado" }];
+	const commands = [{ command: "evidencia grabar -- ./x.sh", exitCode: 0 }];
+	assert.equal(classifyTask(TASK("Arreglar el candado del plugin"), evidence({ files, commands })), "backend");
+});
+
 test("id de tarea inválido no arma ruta", () => {
 	assert.throws(() => verdictPath("../../etc/passwd"), /inválido/);
 });

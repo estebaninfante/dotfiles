@@ -334,7 +334,7 @@ export function apply(ctx) {
 							await bumpEvidenceStat("reviewed").catch(() => null);
 							continue;
 						}
-						const key = `${session.id}:${task.id}`;
+						const key = `${session.id}:${turn}:${task.id}`;
 						const attempt = (live.gateAttempts.get(key) ?? 0) + 1;
 						live.gateAttempts.set(key, attempt);
 						await bumpEvidenceStat("blocked").catch(() => null);

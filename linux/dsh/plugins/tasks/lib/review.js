@@ -27,8 +27,7 @@ const VISUAL =
 
 const UI_FILE = /\.(?:tsx|jsx|mjs|cjs|vue|svelte|css|scss|sass|less|html|astro|mdx|svg)$/i;
 const MOTION = /\.(?:gif|mp4|webm|mov|mkv|avi)$/i;
-const UI_RUN =
-	/\b(?:npm|pnpm|yarn|bun)\s+run\s+(?:dev|start|preview|serve)\b|\bvite\b|\bnext\s+dev\b|\bevidencia\b|\bagent-seat\b|\bplaywright\b|\bpuppeteer\b/i;
+const UI_RUN = /\b(?:npm|pnpm|yarn|bun)\s+run\s+(?:dev|start|preview|serve)\b|\bvite\b|\bnext\s+dev\b|\bplaywright\b|\bpuppeteer\b/i;
 // Un comando que prueba algo: corre el código, los tests o la API y termina en 0.
 const PROOF =
 	/\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|tests|check|lint|typecheck|build|e2e|verify|start)\b|\b(?:pytest|vitest|jest|tsc|svelte-check|vue-tsc|go\s+(?:test|build)|cargo\s+(?:test|build|run)|node\s+(?:--test|-e|--input-type)|deno\s+(?:test|run)|bun\s+test|make\s+(?:test|check))\b|\b(?:curl|http|httpie|wget|psql|sqlite3|redis-cli|ffprobe|mediainfo|impeccable)\b/i;
@@ -101,9 +100,12 @@ export function judgeEvidence(task, evidence = {}, options = {}) {
 			missing.push(`rutas que el cierre nombra y no aparecen en el log (${String(claim.claim).slice(0, 120)})`);
 	}
 
-	// Un test o build que falló al final invalida el cierre como ok.
-	const failed = (Array.isArray(evidence.failures) ? evidence.failures : []).find((item) => item?.kind === "comando");
-	if (failed) missing.push(`un comando terminó en ${failed.code}: ${String(failed.detail ?? "").slice(0, 160)}`);
+	// El último comando de prueba manda: si ese falló, el cierre no es ok. Un
+	// comando exploratorio que falla (`grep` sin resultados) no invalida nada.
+	const proofRuns = commands.filter((item) => PROOF.test(String(item.command ?? "")));
+	const lastProof = proofRuns[proofRuns.length - 1];
+	if (lastProof && lastProof.exitCode !== 0)
+		missing.push(`el último comando de prueba terminó en ${lastProof.exitCode}: ${String(lastProof.command ?? "").slice(0, 160)}`);
 
 	return { ok: missing.length === 0, kind, missing: missing.slice(0, 4) };
 }
