@@ -418,6 +418,12 @@ window.__ModuleLoader__.load({
 			// El cambio se ve al instante; el poll de 15 s confirma lo que guardó el host.
 			const status = localState && task?.id === localState.id ? localState.text : remote;
 			const name = task ? nameOf(task) : "Esta sesión";
+			// La nota del candado: cuántos cierres trajeron prueba y cuántos no.
+			const gate = proof?.gate && typeof proof.gate === "object" ? proof.gate : null;
+			const gateLine =
+				gate && (gate.reviewed || gate.blocked || gate.degraded || gate.autoClosed)
+					? `Con prueba: ${gate.reviewed ?? 0} · bloqueados: ${gate.blocked ?? 0} · sin prueba: ${(gate.degraded ?? 0) + (gate.autoClosed ?? 0)}`
+					: null;
 
 			if (!proof && !picked) return null;
 			// La tarjeta aparece apenas la tarea tiene nombre, aunque todavía no haya
@@ -560,6 +566,7 @@ window.__ModuleLoader__.load({
 								"div",
 								{ className: "evd-panel" },
 								summary ? h("p", { className: "evd-summary" }, summary) : null,
+								gateLine ? h("p", { className: "evd-summary" }, gateLine) : null,
 								task?.steps?.length
 									? h("ul", { className: "evd-steps" }, task.steps.map((step) => h("li", { key: step }, step)))
 									: null,

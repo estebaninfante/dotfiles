@@ -356,6 +356,8 @@ function routes(ctx, live) {
 					summary: chosen ? assistantSummary(byTurn.get(chosen.turn)) : currentTurn ? assistantSummary(byTurn.get(currentTurn) ?? []) : "",
 					task,
 					evidence,
+					// Cuántos cierres pasaron con prueba y cuántos no: la nota del candado.
+					gate: await evidenceStats().catch(() => ({})),
 				});
 			},
 		},

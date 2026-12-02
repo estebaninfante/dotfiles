@@ -1,5 +1,46 @@
 # Hyprexpo — registro de cambios
 
+## Cambio 2026-12-01c — PrintScreen es una captura en cualquier estado
+
+**Motivo** (reporte del usuario): abriendo la grilla con Súper apretado, Print no
+hacía nada y la grilla caía; recién "al rato" aparecía la captura. Pidió que
+PrintScreen congele y capture **en cualquier parte y en cualquier momento**, sin
+depender de que la grilla ya esté puesta.
+
+**Por qué no andaba**: el handler del 01/12 exigía `submap == "hyprexpo"`. Con
+Súper apretado la grilla se abre recién a los 350 ms del hold: si Print entra
+antes, el handler se descartaba, corría el bind normal y el hold terminaba
+abriendo la grilla encima de la captura. De ahí el "no pasa nada" y el "al rato
+aparece la grilla".
+
+**Comportamiento nuevo**:
+
+1. El handler de `input.keyboard.key` ya no mira el submap: **todo** Print
+   congela la pantalla en ese instante (`grim`) y abre `capture-menu` sobre esa
+   foto. Si la grilla está abierta o a medio abrir, la foto la muestra así.
+2. Antes de congelar, el handler frena el hold de Súper (cancela el timer y el
+   estado del fly-through): la grilla no puede terminar de abrirse después del
+   congelado y aparecer encima del overlay.
+3. `grid-shot` recibe el submap que había antes del atajo y vuelve a ese
+   (`default` se logra con `submap reset`, que no es un submap registrado al que
+   se pueda saltar por nombre). Si el submap de vuelta ya no existe, resetea.
+4. Se mantiene el submap de paso `captura-grilla` mientras dura la captura: sin
+   catchall, ninguna tecla tira la grilla abajo antes de que grim termine.
+
+**Verificado** (esta sesión, sin tocar teclas: el mismo handler por
+`hyprctl eval 'captura_pantalla()'`):
+
+- Escritorio: `run.log` 19:07:10.645 arranca → 10.722 grim → 10.887 submap
+  `default` → 10.888 `capture-menu`. ~0,24 s del atajo al overlay.
+- Grilla abierta: frame con los 9 espacios y la selección; submap vuelve a
+  `default`.
+- Grilla **a medio abrir** (captura 150 ms después de abrirla): frame con la
+  grilla dibujada, submap vuelve a `default` y no queda grilla colgada.
+
+**Pendiente**: la prueba con la tecla física (Print real). No se puede hacer
+desde el agente sin tocar la pantalla del usuario, y un Hyprland anidado no
+tiene `omarchy-shell` ni `capture-menu` para probar el circuito completo.
+
 ## Cambio 2026-12-01b — PrintScreen en la grilla congela la grilla, sin tirarla
 
 **Motivo** (reporte del usuario, 01/12): con la grilla abierta, PrintScreen
