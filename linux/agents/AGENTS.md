@@ -39,6 +39,7 @@
 - Estado: texto plano, no pastilla. Botones de una sola altura, con `:hover` y `:focus-visible`.
 - Botones: ícono antes que texto; el texto sólo cuando el ícono no alcanza (regla del dueño, 2026-11-24).
 - Antes de decir "listo": `npx impeccable detect <url-o-dir>` y captura a 390 y 1440 px.
+- Prohibido: barras de scroll horizontales (`overflow-x: auto|scroll`, `overflow: auto|scroll`); check: `node ~/dotfiles/scripts/lint-ui-scroll.mjs <dir>`.
 - Lienzo Creativo (`~/Proyectos/lienzo-creativo`): `webapp-launch ~/Proyectos/lienzo-creativo`.
 
 ## Agent Seat (GUI y capturas)
