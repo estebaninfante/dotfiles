@@ -1,10 +1,38 @@
 #!/usr/bin/env bash
-# reboot-to-windows — reinicia y arranca Windows en el próximo boot.
+# reboot-to-windows — reinicia y arranca Windows a través de rEFInd.
 #
-# Usa BootNext de la UEFI, así que NO cambia el orden de arranque permanente:
-# el siguiente reinicio entra a Windows y el posterior vuelve a rEFInd/Omarchy.
+# Antes usaba BootNext para cargar el Windows Boot Manager directo. Eso saltaba
+# rEFInd y cambiaba el PCR 4 del TPM, y BitLocker pedía la clave de recuperación.
+# Ahora genera una config secundaria de rEFInd (refind-windows.conf) que elige
+# Windows con timeout -1, y fija BootNext a una entrada UEFI que carga el mismo
+# rEFInd con " -c refind-windows.conf". El próximo arranque pasa por rEFInd; el
+# posterior vuelve al refind.conf normal (default Omarchy). No cambia BootOrder.
 # Pensado para el menú de Omarchy (Super+Space > System).
 set -euo pipefail
+
+REFIND_CONF="${REFIND_CONF:-/boot/EFI/refind/refind.conf}"
+REFIND_LOADER="${REFIND_LOADER:-\\EFI\\refind\\refind_x64.efi}"
+WINDOWS_TITLE="${WINDOWS_TITLE:-Windows 11}"
+WINDOWS_CONF_FILE="refind-windows.conf"
+EFI_LABEL="rEFInd Windows"
+LOAD_OPTIONS="refind -c $WINDOWS_CONF_FILE"
+
+CONFIG_ONLY=0
+NO_REBOOT=0
+for arg in "$@"; do
+    case "$arg" in
+        --config-only) CONFIG_ONLY=1 ;;
+        --no-reboot) NO_REBOOT=1 ;;
+        -h|--help)
+            printf 'uso: %s [--no-reboot]\n' "${0##*/}"
+            exit 0
+            ;;
+        *)
+            printf 'uso: %s [--no-reboot]\n' "${0##*/}" >&2
+            exit 2
+            ;;
+    esac
+done
 
 notify() {
     if command -v notify-send >/dev/null 2>&1; then
@@ -12,29 +40,121 @@ notify() {
     fi
 }
 
-# Busca la entrada "Windows Boot Manager" en la NVRAM (lectura no requiere root).
-win_boot="$(efibootmgr 2>/dev/null \
-    | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\? Windows Boot Manager.*/\1/p' \
-    | head -n1 || true)"
-
-if [[ -z "$win_boot" ]]; then
-    notify "Windows no encontrado" "No hay una entrada «Windows Boot Manager» en la UEFI."
+die() {
+    notify "No se pudo preparar el cambio" "$1"
+    printf '%s\n' "$1" >&2
     exit 1
+}
+
+if [[ -r "$REFIND_CONF" && -w "$REFIND_CONF" ]]; then
+    SUDO=()
+elif sudo --non-interactive true 2>/dev/null; then
+    SUDO=(sudo --non-interactive)
+else
+    die "No puedo leer o escribir $REFIND_CONF sin sudo."
 fi
 
-# BootNext: solo para el próximo arranque.
-if ! sudo --non-interactive efibootmgr --bootnext "$win_boot" >/dev/null 2>&1; then
-    notify "No se pudo preparar el arranque" "efibootmgr no pudo fijar BootNext."
-    exit 1
+as_root() {
+    if ((${#SUDO[@]})); then
+        "${SUDO[@]}" "$@"
+    else
+        "$@"
+    fi
+}
+
+refind_dir="${REFIND_CONF%/*}"
+windows_conf="$refind_dir/$WINDOWS_CONF_FILE"
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
+current="$tmpdir/refind.conf"
+updated="$tmpdir/refind-windows.conf"
+if ! as_root cat "$REFIND_CONF" > "$current"; then
+    die "No pude leer $REFIND_CONF."
 fi
 
+if ! grep -qF "menuentry \"$WINDOWS_TITLE\"" "$current"; then
+    die "No encontré el menuentry «$WINDOWS_TITLE» en $REFIND_CONF."
+fi
+
+default_line="default_selection \"$WINDOWS_TITLE\""
+awk -v default_line="$default_line" '
+    BEGIN {
+        print "timeout -1"
+        print default_line
+    }
+    /^[[:space:]]*timeout([[:space:]]|$)/ { next }
+    /^[[:space:]]*default_selection([[:space:]]|$)/ { next }
+    /^[[:space:]]*shutdown_after_timeout([[:space:]]|$)/ { next }
+    { print }
+' "$current" > "$updated"
+
+timeouts="$(grep -cE '^[[:space:]]*timeout[[:space:]]' "$updated" || true)"
+defaults="$(grep -cE '^[[:space:]]*default_selection[[:space:]]' "$updated" || true)"
+if [[ "$timeouts" != 1 || "$defaults" != 1 ]] ||
+    ! grep -qF "timeout -1" "$updated" ||
+    ! grep -qF "$default_line" "$updated"; then
+    die "La config secundaria de rEFInd no quedó bien armada."
+fi
+if ! grep -qF "menuentry \"$WINDOWS_TITLE\"" "$updated"; then
+    die "El menuentry de Windows desapareció de la config secundaria."
+fi
+
+if ! as_root cp "$updated" "$windows_conf"; then
+    die "No pude escribir $windows_conf."
+fi
+sync 2>/dev/null || true
+if ! as_root grep -qF "$default_line" "$windows_conf"; then
+    die "No pude verificar $windows_conf."
+fi
+
+if (( CONFIG_ONLY )); then
+    printf 'Config secundaria lista: %s (default «%s», timeout -1)\n' "$windows_conf" "$WINDOWS_TITLE"
+    exit 0
+fi
+
+# Entrada UEFI que carga rEFInd con la config secundaria.
+entry="$(efibootmgr 2>/dev/null |
+    sed -n "s/^Boot\([0-9A-Fa-f]\{4\}\)\*\? $EFI_LABEL.*/\1/p" |
+    head -n1 || true)"
+if [[ -z "$entry" ]]; then
+    boot_dev="$(as_root findmnt -n -o SOURCE --target "$refind_dir" 2>/dev/null || true)"
+    boot_disk="$(lsblk -no PKNAME "$boot_dev" 2>/dev/null | head -n1 || true)"
+    boot_part="$(lsblk -no PARTN "$boot_dev" 2>/dev/null | head -n1 || true)"
+    if [[ -z "$boot_dev" || -z "$boot_disk" || -z "$boot_part" ]]; then
+        die "No pude identificar la partición de $refind_dir."
+    fi
+    # efibootmgr no agrega NUL al último argumento UCS-2; el «x» fuerza el
+    # separador NUL que rEFInd necesita para cortar el nombre del archivo.
+    if ! as_root efibootmgr --create-only \
+        --disk "/dev/$boot_disk" --part "$boot_part" \
+        --loader "$REFIND_LOADER" --label "$EFI_LABEL" \
+        --unicode "$LOAD_OPTIONS" "x" >/dev/null 2>&1; then
+        die "No pude crear la entrada UEFI «$EFI_LABEL»."
+    fi
+    entry="$(efibootmgr 2>/dev/null |
+        sed -n "s/^Boot\([0-9A-Fa-f]\{4\}\)\*\? $EFI_LABEL.*/\1/p" |
+        head -n1 || true)"
+    [[ -n "$entry" ]] || die "La entrada UEFI «$EFI_LABEL» no apareció."
+fi
+if ! as_root efibootmgr --bootnum "$entry" --active >/dev/null 2>&1; then
+    die "No pude activar la entrada UEFI «$EFI_LABEL»."
+fi
+if ! as_root efibootmgr --bootnext "$entry" >/dev/null 2>&1; then
+    die "efibootmgr no pudo fijar BootNext a «$EFI_LABEL»."
+fi
+
+notify "Reiniciando en Windows" "A través de rEFInd"
 if command -v omarchy-osd >/dev/null 2>&1; then
-    omarchy-osd -i reboot -m "Reiniciando en Windows" -d 4000 2>/dev/null || true
+    omarchy-osd -i reboot -m "Reiniciando en Windows (rEFInd)" -d 4000 2>/dev/null || true
 fi
 
-# Mismo apagado ordenado que usa Omarchy para reiniciar.
+if (( NO_REBOOT )); then
+    printf 'Listo: BootNext apunta a «%s» (%s) y usará %s.\n' "$EFI_LABEL" "$entry" "$WINDOWS_CONF_FILE"
+    exit 0
+fi
+
 if command -v omarchy-system-reboot >/dev/null 2>&1; then
     exec omarchy-system-reboot
 fi
-
 exec systemctl reboot
