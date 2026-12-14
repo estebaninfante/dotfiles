@@ -6,7 +6,8 @@
 # Ahora genera una config secundaria de rEFInd (refind-windows.conf) que elige
 # Windows con timeout -1, y fija BootNext a una entrada UEFI que carga el mismo
 # rEFInd con " -c refind-windows.conf". El próximo arranque pasa por rEFInd; el
-# posterior vuelve al refind.conf normal (default Omarchy). No cambia BootOrder.
+# posterior vuelve al refind.conf normal (default Omarchy). La entrada nueva va
+# al final del BootOrder: el primero (el arranque por defecto) no cambia.
 # Pensado para el menú de Omarchy (Super+Space > System).
 set -euo pipefail
 
@@ -146,8 +147,23 @@ fi
 if ! as_root efibootmgr --bootnum "$entry" --active >/dev/null 2>&1; then
     die "No pude activar la entrada UEFI «$EFI_LABEL»."
 fi
+
+# Algunos firmwares ignoran BootNext si la entrada no está en BootOrder.
+# La agregamos al final para no tocar cuál es la primera (el default).
+boot_order="$(efibootmgr 2>/dev/null | awk '/^BootOrder:/ {print $2; exit}')"
+if [[ -z "$boot_order" ]]; then
+    die "La UEFI no tiene BootOrder; no puedo preparar el arranque."
+fi
+if [[ ",$boot_order," != *",$entry,"* ]]; then
+    if ! as_root efibootmgr --bootorder "$boot_order,$entry" >/dev/null 2>&1; then
+        die "No pude agregar «$EFI_LABEL» al BootOrder."
+    fi
+fi
 if ! as_root efibootmgr --bootnext "$entry" >/dev/null 2>&1; then
     die "efibootmgr no pudo fijar BootNext a «$EFI_LABEL»."
+fi
+if [[ "$(efibootmgr 2>/dev/null | awk '/^BootNext:/ {print $2; exit}')" != "$entry" ]]; then
+    die "BootNext no quedó apuntando a «$EFI_LABEL»."
 fi
 
 notify "Reiniciando en Windows" "A través de rEFInd"
