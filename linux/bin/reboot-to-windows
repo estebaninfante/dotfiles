@@ -15,7 +15,8 @@ REFIND_LOADER="${REFIND_LOADER:-\\EFI\\refind\\refind_x64.efi}"
 WINDOWS_TITLE="${WINDOWS_TITLE:-Windows 11}"
 WINDOWS_CONF_FILE="refind-windows.conf"
 EFI_LABEL="rEFInd Windows"
-LOAD_OPTIONS="refind -c $WINDOWS_CONF_FILE"
+# rEFInd busca " -c " dentro de LoadOptions (con el espacio delante).
+LOAD_OPTIONS=" -c $WINDOWS_CONF_FILE"
 
 CONFIG_ONLY=0
 NO_REBOOT=0
@@ -124,12 +125,17 @@ if [[ -z "$entry" ]]; then
     if [[ -z "$boot_dev" || -z "$boot_disk" || -z "$boot_part" ]]; then
         die "No pude identificar la partición de $refind_dir."
     fi
-    # efibootmgr no agrega NUL al último argumento UCS-2; el «x» fuerza el
-    # separador NUL que rEFInd necesita para cortar el nombre del archivo.
+    # rEFInd lee LoadOptions como cadena UCS-2 terminada en NUL. efibootmgr
+    # no agrega ese NUL con --unicode, así que pasamos los bytes crudos.
+    loadopt_file="$tmpdir/refind-windows.loadopt"
+    if ! printf '%s' "$LOAD_OPTIONS" | iconv -f UTF-8 -t UTF-16LE > "$loadopt_file" ||
+        ! printf '\x00\x00' >> "$loadopt_file"; then
+        die "No pude generar los load options de rEFInd."
+    fi
     if ! as_root efibootmgr --create-only \
         --disk "/dev/$boot_disk" --part "$boot_part" \
         --loader "$REFIND_LOADER" --label "$EFI_LABEL" \
-        --unicode "$LOAD_OPTIONS" "x" >/dev/null 2>&1; then
+        --append-binary-args "$loadopt_file" >/dev/null 2>&1; then
         die "No pude crear la entrada UEFI «$EFI_LABEL»."
     fi
     entry="$(efibootmgr 2>/dev/null |
