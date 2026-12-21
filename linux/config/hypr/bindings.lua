@@ -190,7 +190,7 @@ hl.bind(main_mod .. " + CTRL + ALT + X", hl.dsp.exec_cmd("agent-seat-switch"), {
 -- Opensky (agente de escritorio por voz/texto). Abre con Súper+Alt+P ("preguntar");
 -- detiene con Súper+Alt+Esc. Súper+Alt+O ya es la orientación de pantalla, por
 -- eso no se usan los atajos sugeridos por Opensky.
-hl.bind(main_mod .. " + ALT + P", hl.dsp.exec_cmd("/home/eztvn/Applications/opensky/Opensky-0.9.9-linux-x64.AppImage"), { description = "Opensky: abrir" })
+hl.bind(main_mod .. " + ALT + P", hl.dsp.exec_cmd("/home/eztvn/Applications/opensky/Opensky-0.9.9-linux-x64.AppImage --no-sandbox --ozone-platform=x11"), { description = "Opensky: abrir" })
 hl.bind(main_mod .. " + ALT + ESCAPE", hl.dsp.exec_cmd("/home/eztvn/Applications/opensky/Opensky-0.9.9-linux-x64.AppImage --stop"), { description = "Opensky: detener" })
 
 hl.window_rule({
