@@ -38,4 +38,3 @@ image/jpeg=org.videolan.VLC.desktop;
 text/plain=nvim.desktop;
 application/vnd.openxmlformats-officedocument.wordprocessingml.document=writer.desktop;
 x-scheme-handler/opencode=ai.opencode.desktop.desktop;
-x-scheme-handler/openmausbot=com.openmausbot.app.desktop;
