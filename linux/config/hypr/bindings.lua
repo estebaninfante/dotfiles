@@ -187,4 +187,27 @@ hl.bind(main_mod .. " + SHIFT + Y", hl.dsp.exec_cmd("~/.local/bin/ohm https://yo
 -- chromium ahí (el navegador por defecto de esta máquina está roto).
 hl.bind(main_mod .. " + CTRL + ALT + X", hl.dsp.exec_cmd("agent-seat-switch"), { description = "Agent Seat: ir/volver" })
 
+-- Opensky (agente de escritorio por voz/texto). Abre con Súper+Alt+P ("preguntar");
+-- detiene con Súper+Alt+Esc. Súper+Alt+O ya es la orientación de pantalla, por
+-- eso no se usan los atajos sugeridos por Opensky.
+hl.bind(main_mod .. " + ALT + P", hl.dsp.exec_cmd("/home/eztvn/Applications/opensky/Opensky-0.9.9-linux-x64.AppImage"), { description = "Opensky: abrir" })
+hl.bind(main_mod .. " + ALT + ESCAPE", hl.dsp.exec_cmd("/home/eztvn/Applications/opensky/Opensky-0.9.9-linux-x64.AppImage --stop"), { description = "Opensky: detener" })
+
+hl.window_rule({
+    name = "opensky-bar",
+    match = { title = "^Opensky$" },
+    float = true,
+    pin = true,
+    move = { "monitor_w * 0.5 - window_w * 0.5", 40 },
+})
+hl.window_rule({
+    name = "opensky-annotations",
+    match = { title = "^Opensky Overlay$" },
+    float = true,
+    no_focus = true,
+    no_initial_focus = true,
+    move = { 0, 0 },
+    size = { "monitor_w", "monitor_h" },
+})
+
 return true
