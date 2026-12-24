@@ -226,9 +226,10 @@ if [ -d "${REPO}/linux/dsh/plugins" ]; then
             || warn "no pude instalar web-search-rustxng (correr: dsh plugin --profile web add link:~/.dsh/plugins/web-search-rustxng)"
     fi
     # El seam web apunta al provider: deepseek-official (pago) → rustxng (local).
+    # fetchProvider http evita la ambigüedad con deepseek-fetch-api.
     if [ -f "$PATCH" ] && ! grep -q "searchProvider: rustxng" "$PATCH"; then
-        printf '\n# El tool web_search sale por RustXNG, no por la API paga de DeepSeek.\n- id: web\n  config:\n    searchProvider: rustxng\n' >> "$PATCH"
-        ok "patch del perfil web: web.searchProvider=rustxng"
+        printf '\n# El tool web_search sale por RustXNG, no por la API paga de DeepSeek.\n- id: web\n  config:\n    searchProvider: rustxng\n    fetchProvider: http\n' >> "$PATCH"
+        ok "patch del perfil web: web.searchProvider=rustxng, web.fetchProvider=http"
     fi
 
     # Tareas por proyecto (carpeta) y evidencia real al final de cada conversación:
