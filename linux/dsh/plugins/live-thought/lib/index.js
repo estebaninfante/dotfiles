@@ -63,6 +63,10 @@ function isNovedad(text) {
 	return /^sin novedad[.!]?$/i.test(String(text ?? "").trim());
 }
 
+function cleanSource(text) {
+	return String(text ?? "").trim().slice(0, 1600);
+}
+
 export function apply(ctx, config = {}) {
 	const provider = String(config?.provider || DEFAULT_PROVIDER);
 	const model = String(config?.model || DEFAULT_MODEL);
@@ -104,16 +108,27 @@ export function apply(ctx, config = {}) {
 				at: entry.at,
 				role: entry.role,
 				text: entry.text,
+				...(entry.source ? { source: entry.source } : {}),
+				...(entry.replyTo ? { replyTo: entry.replyTo } : {}),
 			})),
 			model: { provider, model },
 		};
 	}
 
-	function pushEntry(state, role, text) {
+	function pushEntry(state, role, text, extra = {}) {
 		const clean = String(text ?? "").trim();
-		if (!clean) return;
-		state.entries.push({ id: `companion-${++entrySeq}`, at: Date.now(), role, text: clean });
+		if (!clean) return undefined;
+		const entry = {
+			id: `companion-${++entrySeq}`,
+			at: Date.now(),
+			role,
+			text: clean,
+			...(extra.source ? { source: cleanSource(extra.source) } : {}),
+			...(extra.replyTo ? { replyTo: extra.replyTo } : {}),
+		};
+		state.entries.push(entry);
 		if (state.entries.length > MAX_ENTRIES) state.entries.splice(0, state.entries.length - MAX_ENTRIES);
+		return entry;
 	}
 
 	function clearTimer(state) {
@@ -182,7 +197,10 @@ export function apply(ctx, config = {}) {
 				purpose: job.kind === "question" ? "thought-question" : "thought-companion",
 			});
 			completed = true;
-			if (state.enabled && !(job.kind === "fragment" && isNovedad(text))) pushEntry(state, "companion", text);
+			if (state.enabled && !(job.kind === "fragment" && isNovedad(text))) {
+				if (job.kind === "question") pushEntry(state, "companion", text, { replyTo: job.replyTo });
+				else pushEntry(state, "companion", text, { source: job.text });
+			}
 			state.blocked = false;
 		} catch (error) {
 			if (job.kind === "fragment") state.pending = (job.text + state.pending).slice(-MAX_PENDING);
@@ -241,11 +259,11 @@ export function apply(ctx, config = {}) {
 		const state = ensure(sessionId);
 		const text = String(rawText ?? "").trim().slice(0, MAX_QUESTION);
 		if (!text) return { error: "empty-question", status: 400, message: "Escribí una pregunta." };
-		if (!state.enabled) return { error: "inactive", status: 409, message: "Activá el compañero antes de preguntar." };
-		pushEntry(state, "user", text);
+		if (!state.enabled) return { error: "inactive", status: 409, message: "El compañero todavía no está siguiendo esta conversación." };
+		const questionEntry = pushEntry(state, "user", text);
 		state.blocked = false;
 		state.error = "";
-		const job = { kind: "question", text };
+		const job = { kind: "question", text, replyTo: questionEntry?.id };
 		const beforeFragment = state.queue.findIndex((item) => item.kind === "fragment");
 		if (beforeFragment >= 0) state.queue.splice(beforeFragment, 0, job);
 		else state.queue.push(job);
