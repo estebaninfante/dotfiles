@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""agentes-trabajando — ¿hay algún agente con un turno en curso?
+
+No le pregunta al harness: lee las señales que cada agente ya deja en disco o
+en su API local. Sirve para que hypridle no suspenda la máquina en medio de un
+turno.
+
+  agentes-trabajando            imprime los ocupados; exit 0 si hay, 1 si no.
+  agentes-trabajando --libre    exit 0 si no hay; 1 si hay (para condition_cmd).
+  agentes-trabajando --json     salida JSON, exit 0.
+
+Cubiertos: dsh, pi, opencode, hermes, openclaw, codex, claude.
+Un agente desconocido no bloquea la suspensión.
+"""
+
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
+
+HOME = os.path.expanduser("~")
+AHORA = time.time()
+OCUPADOS = []
+AVISOS = []
+SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "timeout", "env", "sudo"}
+
+
+def avisar(texto):
+    AVISOS.append(texto)
+
+
+def edad_maxima():
+    try:
+        return max(60, int(os.environ.get("AGENTES_EDAD_MAX", 2 * 3600)))
+    except ValueError:
+        return 2 * 3600
+
+
+def leer_json(ruta):
+    try:
+        with open(ruta, encoding="utf-8") as archivo:
+            return json.load(archivo)
+    except (OSError, ValueError):
+        return None
+
+
+def proceso_vivo(pid):
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def procesos_con_pid():
+    """Devuelve (pid, argv) de los procesos vivos."""
+    for nombre in os.listdir("/proc"):
+        if not nombre.isdigit():
+            continue
+        try:
+            with open(f"/proc/{nombre}/cmdline", "rb") as archivo:
+                crudo = archivo.read()
+        except OSError:
+            continue
+        if not crudo:
+            continue
+        argv = [t.decode("utf-8", "replace") for t in crudo.split(b"\0") if t]
+        if argv:
+            yield nombre, argv
+
+
+def procesos():
+    for _, argv in procesos_con_pid():
+        yield argv
+
+
+def leer_entorno(pid):
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as archivo:
+            crudo = archivo.read()
+    except OSError:
+        return {}
+    entorno = {}
+    for parte in crudo.split(b"\0"):
+        if b"=" not in parte:
+            continue
+        clave, valor = parte.split(b"=", 1)
+        entorno[clave.decode("utf-8", "replace")] = valor.decode("utf-8", "replace")
+    return entorno
+
+
+def hay_proceso_de(nombres):
+    """¿Hay un proceso de ese agente? Ignora shells para no confundir comandos."""
+    nombres = tuple(n.lower() for n in nombres)
+    for argv in procesos():
+        if os.path.basename(argv[0]).lower() in SHELLS:
+            continue
+        for token in argv[:4]:
+            base = os.path.basename(token).lower()
+            if any(nombre in base for nombre in nombres):
+                return True
+            if "/" in token and any(nombre in token.lower() for nombre in nombres):
+                return True
+    return False
+
+
+def archivos_recientes(raiz, sufijo, limite):
+    if not os.path.isdir(raiz):
+        return
+    for dirpath, _, nombres in os.walk(raiz):
+        for nombre in nombres:
+            if not nombre.endswith(sufijo):
+                continue
+            ruta = os.path.join(dirpath, nombre)
+            try:
+                mtime = os.stat(ruta).st_mtime
+            except OSError:
+                continue
+            if AHORA - mtime <= limite:
+                yield ruta
+
+
+def agregar(agente, detalle):
+    OCUPADOS.append({"agente": agente, "detalle": detalle})
+
+
+# ── dsh: un turno abierto es un turn/start sin turn/end ───────────────────
+def revisar_dsh():
+    raiz = os.path.join(HOME, ".dsh", "sessions")
+    limite = edad_maxima()
+    abiertos = []
+    for dirpath, _, nombres in os.walk(raiz):
+        for nombre in nombres:
+            if not nombre.startswith("session"):
+                continue
+            if not (nombre.endswith(".zstd") or nombre.endswith(".jsonl")):
+                continue
+            ruta = os.path.join(dirpath, nombre)
+            try:
+                mtime = os.stat(ruta).st_mtime
+            except OSError:
+                continue
+            if AHORA - mtime > limite:
+                continue
+            comando = ["timeout", "20"]
+            comando += ["zstdcat", ruta] if nombre.endswith(".zstd") else ["cat", ruta]
+            ultimo = None
+            try:
+                with subprocess.Popen(
+                    comando,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                ) as proceso:
+                    for linea in proceso.stdout:
+                        try:
+                            evento = json.loads(linea)
+                        except ValueError:
+                            continue
+                        tipo = evento.get("type")
+                        if tipo == "turn/start":
+                            ultimo = "turn/start"
+                        elif tipo == "turn/end":
+                            ultimo = "turn/end"
+                    codigo = proceso.wait()
+            except OSError:
+                avisar("dsh: no pude leer una sesión")
+                continue
+            if codigo == 124:
+                avisar("dsh: una sesión tardó demasiado en leerse")
+                continue
+            if codigo != 0:
+                continue
+            if ultimo == "turn/start":
+                sesion = os.path.basename(dirpath)
+                if sesion.startswith("session-"):
+                    sesion = sesion[len("session-"):]
+                abiertos.append(sesion)
+    if abiertos:
+        muestra = ", ".join(sorted(abiertos)[:3])
+        agregar("dsh", f"{len(abiertos)} turno(s) abierto(s): {muestra}")
+
+
+# ── pi: el latido de vigia dice si hay corrida o espera al usuario ─────────
+def revisar_pi():
+    raiz = os.path.join(HOME, ".local", "state", "pi", "vigia")
+    if not os.path.isdir(raiz):
+        return
+    for nombre in os.listdir(raiz):
+        if not nombre.endswith(".json"):
+            continue
+        datos = leer_json(os.path.join(raiz, nombre))
+        if not isinstance(datos, dict):
+            continue
+        estado = datos.get("estado")
+        if estado not in ("ok", "aviso", "freno"):
+            continue
+        if not proceso_vivo(datos.get("pid")):
+            continue
+        visto = datos.get("visto") or 0
+        try:
+            visto = float(visto) / 1000.0
+        except (TypeError, ValueError):
+            continue
+        if AHORA - visto > 30 * 60:
+            continue
+        agregar("pi", f"{datos.get('agente', nombre)} ({estado})")
+
+
+# ── opencode: su API local lista las sesiones activas ──────────────────────
+def destinos_opencode():
+    destinos = []
+    url = os.environ.get("AGENTES_OPENCODE_URL")
+    usuario = os.environ.get("OPENCODE_SERVER_USERNAME", "opencode")
+    clave = os.environ.get("OPENCODE_SERVER_PASSWORD")
+    if url:
+        return [(url, usuario, clave)]
+    config = leer_json(os.path.join(HOME, ".config", "opencode", "service.json"))
+    if isinstance(config, dict) and config.get("port"):
+        host = config.get("hostname") or "127.0.0.1"
+        puerto = config["port"]
+        clave = config.get("password") or clave
+        destinos.append((f"http://{host}:{puerto}", usuario, clave))
+        if host not in ("127.0.0.1", "localhost"):
+            destinos.append((f"http://127.0.0.1:{puerto}", usuario, clave))
+        return destinos
+    for pid, argv in procesos_con_pid():
+        if not any("opencode" in token for token in argv[:2]):
+            continue
+        if "serve" not in argv:
+            continue
+        puerto = "4096"
+        host = "127.0.0.1"
+        for i, token in enumerate(argv[:-1]):
+            if token == "--port":
+                puerto = argv[i + 1]
+            elif token == "--hostname":
+                host = argv[i + 1]
+        entorno = leer_entorno(pid)
+        usuario = entorno.get("OPENCODE_SERVER_USERNAME", usuario)
+        clave = entorno.get("OPENCODE_SERVER_PASSWORD", clave)
+        if host == "0.0.0.0":
+            host = "127.0.0.1"
+        destinos.append((f"http://{host}:{puerto}", usuario, clave))
+        if host not in ("127.0.0.1", "localhost"):
+            destinos.append((f"http://127.0.0.1:{puerto}", usuario, clave))
+        break
+    return destinos
+
+
+def consultar_opencode(url, usuario, clave):
+    cabeceras = {}
+    if usuario and clave:
+        token = base64.b64encode(f"{usuario}:{clave}".encode()).decode()
+        cabeceras["Authorization"] = f"Basic {token}"
+    pedido = urllib.request.Request(url.rstrip("/") + "/api/session/active", headers=cabeceras)
+    try:
+        with urllib.request.urlopen(pedido, timeout=2) as respuesta:
+            return json.load(respuesta)
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            avisar("opencode: la API local pidió autenticación")
+        return None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+
+
+def revisar_opencode():
+    for url, usuario, clave in destinos_opencode():
+        cuerpo = consultar_opencode(url, usuario, clave)
+        if not isinstance(cuerpo, dict):
+            continue
+        datos = cuerpo.get("data")
+        if isinstance(datos, dict) and datos:
+            ids = ", ".join(sorted(datos)[:3])
+            agregar("opencode", f"{len(datos)} sesión(es) activa(s): {ids}")
+        return
+
+
+# ── hermes: el gateway publica cuántos agentes tiene en vuelo ─────────────
+def revisar_hermes():
+    datos = leer_json(os.path.join(HOME, ".hermes", "gateway_state.json"))
+    if not isinstance(datos, dict):
+        return
+    try:
+        activos = max(0, int(datos.get("active_agents") or 0))
+    except (TypeError, ValueError):
+        activos = 0
+    if activos <= 0:
+        return
+    pid = datos.get("pid")
+    if pid and not proceso_vivo(pid):
+        return
+    agregar("hermes", f"{activos} agente(s) activo(s)")
+
+
+# ── openclaw: sessions.list dice si alguna sesión tiene un run activo ──────
+def leer_openclaw(binario):
+    try:
+        resultado = subprocess.run(
+            [
+                binario,
+                "gateway",
+                "call",
+                "sessions.list",
+                "--params",
+                json.dumps({"limit": 500}),
+                "--json",
+            ],
+            capture_output=True,
+            timeout=8,
+            text=True,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        avisar("openclaw: no pude consultar el gateway")
+        return []
+    if resultado.returncode != 0:
+        avisar("openclaw: no pude consultar el gateway")
+        return []
+    try:
+        cuerpo = json.loads(resultado.stdout)
+    except ValueError:
+        avisar("openclaw: respuesta ilegible del gateway")
+        return []
+    sesiones = cuerpo.get("sessions") if isinstance(cuerpo, dict) else None
+    if not isinstance(sesiones, list):
+        return []
+    return [
+        s
+        for s in sesiones
+        if isinstance(s, dict) and (s.get("hasActiveRun") or s.get("activeRunIds"))
+    ]
+
+
+def revisar_openclaw():
+    binario = shutil.which("openclaw")
+    if not binario or not hay_proceso_de(("openclaw",)):
+        return
+    activas = leer_openclaw(binario)
+    if activas:
+        claves = ", ".join(str(s.get("key", "?")) for s in activas[:3])
+        agregar("openclaw", f"{len(activas)} run(s) activo(s): {claves}")
+
+
+# ── codex: task_started sin task_complete/turn_aborted ─────────────────────
+def revisar_codex():
+    if not hay_proceso_de(("codex",)):
+        return
+    raiz = os.path.join(HOME, ".codex", "sessions")
+    limite = edad_maxima()
+    for ruta in archivos_recientes(raiz, ".jsonl", limite):
+        abiertos = set()
+        try:
+            with open(ruta, encoding="utf-8", errors="replace") as archivo:
+                for linea in archivo:
+                    try:
+                        evento = json.loads(linea)
+                    except ValueError:
+                        continue
+                    if evento.get("type") != "event_msg":
+                        continue
+                    datos = evento.get("payload") or {}
+                    tipo = datos.get("type")
+                    turno = datos.get("turn_id") or "?"
+                    if tipo == "task_started":
+                        abiertos.add(turno)
+                    elif tipo in ("task_complete", "turn_aborted"):
+                        abiertos.discard(turno)
+        except OSError:
+            continue
+        if abiertos:
+            agregar("codex", f"turno abierto en {os.path.basename(ruta)}")
+            return
+
+
+# ── claude: trabajos en curso o un user posterior al último turn_duration ──
+def jobs_claude():
+    raiz = os.path.join(HOME, ".claude", "jobs")
+    if not os.path.isdir(raiz):
+        return []
+    activos = []
+    for nombre in os.listdir(raiz):
+        ruta = os.path.join(raiz, nombre, "state.json")
+        try:
+            mtime = os.stat(ruta).st_mtime
+        except OSError:
+            continue
+        if AHORA - mtime > edad_maxima():
+            continue
+        datos = leer_json(ruta)
+        if not isinstance(datos, dict):
+            continue
+        estado = str(datos.get("state") or "").lower()
+        en_vuelo = datos.get("inFlight") or {}
+        if not isinstance(en_vuelo, dict):
+            en_vuelo = {}
+        pendientes = 0
+        for clave in ("tasks", "queued"):
+            valor = en_vuelo.get(clave)
+            if isinstance(valor, (int, float)):
+                pendientes += int(valor)
+            elif isinstance(valor, list):
+                pendientes += len(valor)
+        if estado in ("running", "queued", "pending", "starting", "active") or pendientes > 0:
+            activos.append(nombre)
+    return activos
+
+
+def claude_habla(ruta):
+    ultimo_usuario = 0.0
+    ultimo_fin = 0.0
+    try:
+        with open(ruta, encoding="utf-8", errors="replace") as archivo:
+            for linea in archivo:
+                try:
+                    evento = json.loads(linea)
+                except ValueError:
+                    continue
+                marca = evento.get("timestamp")
+                if not isinstance(marca, str):
+                    continue
+                try:
+                    momento = datetime.fromisoformat(marca.replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    continue
+                if evento.get("type") == "user":
+                    ultimo_usuario = max(ultimo_usuario, momento)
+                elif evento.get("type") == "system" and evento.get("subtype") == "turn_duration":
+                    ultimo_fin = max(ultimo_fin, momento)
+    except OSError:
+        return False
+    return ultimo_usuario > ultimo_fin
+
+
+def revisar_claude():
+    activos = jobs_claude()
+    if activos:
+        agregar("claude", f"{len(activos)} job(s) activo(s): " + ", ".join(activos[:3]))
+    if not hay_proceso_de(("claude",)):
+        return
+    raiz = os.path.join(HOME, ".claude", "projects")
+    limite = edad_maxima()
+    for ruta in archivos_recientes(raiz, ".jsonl", limite):
+        if claude_habla(ruta):
+            agregar("claude", f"turno abierto en {os.path.basename(ruta)}")
+            return
+
+
+PROBES = (
+    revisar_dsh,
+    revisar_pi,
+    revisar_opencode,
+    revisar_hermes,
+    revisar_openclaw,
+    revisar_codex,
+    revisar_claude,
+)
+
+
+def main():
+    argumentos = sys.argv[1:]
+    desconocidos = [a for a in argumentos if a not in ("--libre", "--json")]
+    if desconocidos:
+        print("uso: agentes-trabajando [--libre] [--json]", file=sys.stderr)
+        return 2
+    libre = "--libre" in argumentos
+    como_json = "--json" in argumentos
+
+    for probe in PROBES:
+        try:
+            probe()
+        except Exception as error:  # un adaptador roto no debe tumbar el resto
+            avisar(f"{probe.__name__}: {error}")
+
+    if como_json:
+        print(json.dumps({"ocupados": OCUPADOS, "errores": AVISOS}, ensure_ascii=False, indent=2))
+        return 0
+
+    for aviso in AVISOS:
+        print(f"aviso: {aviso}", file=sys.stderr)
+
+    if libre:
+        return 1 if OCUPADOS else 0
+
+    if OCUPADOS:
+        for ocupado in OCUPADOS:
+            print(f"{ocupado['agente']}: {ocupado['detalle']}")
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

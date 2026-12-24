@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Suspende la máquina por inactividad (lo llama hypridle).
 #
-#   idle-suspend                  suspende siempre.
-#   idle-suspend --battery-only   suspende solo si no hay corriente.
+#   idle-suspend                  suspende si no hay agentes trabajando.
+#   idle-suspend --battery-only   además exige que no haya corriente.
+#
+# hypridle ya espera con condition_cmd a que no haya agentes (ver
+# agentes-trabajando y hypridle.conf). La comprobación de acá es la red por si
+# un agente arrancó justo entre la condición y esta acción.
 #
 # Respeta el toggle "Stay Awake" de Omarchy: si existe el archivo de estado,
 # no hace nada y la máquina sigue despierta.
@@ -22,6 +26,10 @@ if [[ "${1:-}" == "--battery-only" ]]; then
     [[ "$p" == */BAT* ]] && continue
     [[ "$(cat "$p")" == "1" ]] && exit 0
   done
+fi
+
+if [[ -x "$HOME/.local/bin/agentes-trabajando" ]]; then
+  "$HOME/.local/bin/agentes-trabajando" --libre || exit 0
 fi
 
 exec systemctl suspend
