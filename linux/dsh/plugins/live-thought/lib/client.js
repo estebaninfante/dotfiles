@@ -179,7 +179,7 @@ window.__ModuleLoader__.load({
 			}, [sessionId]);
 
 			const entries = state?.entries ?? [];
-			const latest = [...entries].reverse().find((entry) => entry.role === "companion");
+			const latest = [...entries].reverse().find((entry) => entry.role === "companion" && entry.source) ?? [...entries].reverse().find((entry) => entry.role === "companion");
 
 			useEffect(() => {
 				const el = scrollRef.current;

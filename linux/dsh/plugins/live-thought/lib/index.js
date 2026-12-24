@@ -81,6 +81,7 @@ export function apply(ctx, config = {}) {
 			enabled: false,
 			running: false,
 			busy: false,
+			activeKind: null,
 			blocked: false,
 			error: "",
 			entries: [],
@@ -174,6 +175,7 @@ export function apply(ctx, config = {}) {
 			return;
 		}
 		state.busy = true;
+		state.activeKind = job.kind;
 		state.error = "";
 		const controller = new AbortController();
 		state.controller = controller;
@@ -212,6 +214,7 @@ export function apply(ctx, config = {}) {
 			clearTimeout(timeout);
 			if (state.controller === controller) state.controller = null;
 			state.busy = false;
+			state.activeKind = null;
 			if (state.enabled && !state.blocked && state.queue.length) void runQueue(sessionId);
 			else if (state.enabled && !state.blocked) schedulePending(sessionId, state.pending.length >= CHUNK_CHARS ? 0 : IDLE_MS);
 		}
@@ -267,6 +270,9 @@ export function apply(ctx, config = {}) {
 		const beforeFragment = state.queue.findIndex((item) => item.kind === "fragment");
 		if (beforeFragment >= 0) state.queue.splice(beforeFragment, 0, job);
 		else state.queue.push(job);
+		// La pregunta manda: si estaba explicando un fragmento, lo soltamos y
+		// queda pendiente para después; así la respuesta no espera dos llamadas.
+		if (state.busy && state.activeKind === "fragment" && state.controller) state.controller.abort();
 		void runQueue(sessionId);
 		return { state };
 	}
