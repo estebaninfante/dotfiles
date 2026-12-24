@@ -2,12 +2,11 @@
  * dsh-local-live-thought — client half.
  *
  * 1. Despliega solo cada bloque de razonamiento visible del chat (el harness
- *    los abre plegados). No toca el plegado de resultados, herramientas ni
- *    turnos terminados.
- * 2. Agrega "Resumen en vivo" a la barra lateral derecha: un modo que, al
- *    activarse, pide al host un resumen breve de cada fragmento de
- *    pensamiento y los muestra en orden. También agrega un botón en el
- *    encabezado de la conversación para abrir el panel.
+ *    los abre plegados). No toca herramientas ni turnos terminados.
+ * 2. Agrega "Compañero" a la barra lateral derecha: otro agente, rápido, que
+ *    lee el pensamiento en vivo, explica qué hace y hacia dónde va, enseña lo
+ *    que no es obvio y responde las preguntas de la persona.
+ * 3. Agrega un botón en el encabezado de la conversación para abrir el panel.
  */
 window.__ModuleLoader__.load({
 	id: "dsh-local-live-thought",
@@ -33,12 +32,23 @@ window.__ModuleLoader__.load({
 			".lt-toggle[data-busy='true']{opacity:.55;cursor:default}",
 			".lt-status{color:var(--dsw-alias-label-tertiary,#9a9aa3);font-size:11.5px;white-space:nowrap}",
 			".lt-error{flex:none;margin:0;padding:8px 16px 0;color:var(--dsw-alias-state-danger-primary,#f2777a);font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}",
-			".lt-scroll{flex:1;min-height:0;overflow-y:auto;padding:12px 16px 28px}",
-			".lt-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}",
+			".lt-scroll{flex:1;min-height:0;overflow-y:auto;padding:12px 16px 20px}",
+			".lt-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:13px}",
 			".lt-entry{margin:0}",
 			".lt-time{display:block;color:var(--dsw-alias-label-tertiary,#9a9aa3);font-size:11px;line-height:1.4;font-variant-numeric:tabular-nums}",
-			".lt-text{margin:2px 0 0;color:var(--dsw-alias-label-primary,#ececf1);font-size:12.5px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}",
-			".lt-note{margin:0;color:var(--dsw-alias-label-tertiary,#9a9aa3);font-size:12px;line-height:1.6;overflow-wrap:anywhere}",
+			".lt-who{color:var(--dsw-alias-label-tertiary,#9a9aa3)}",
+			".lt-text{margin:2px 0 0;color:var(--dsw-alias-label-primary,#ececf1);font-size:12.5px;line-height:1.62;overflow-wrap:anywhere;white-space:pre-wrap}",
+			".lt-question{margin:2px 0 0;color:var(--dsw-alias-label-secondary,#b9b9c2);font-size:12.5px;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap}",
+			".lt-note{margin:0;color:var(--dsw-alias-label-tertiary,#9a9aa3);font-size:12px;line-height:1.65;overflow-wrap:anywhere}",
+			".lt-composer{flex:none;display:flex;align-items:center;gap:6px;padding:10px 12px 12px 16px;border-top:1px solid var(--dsw-alias-border-l1,#2c2f36)}",
+			".lt-input{box-sizing:border-box;flex:1;min-width:0;height:30px;padding:0 9px;border:1px solid var(--dsw-alias-border-l2,#3b3e46);border-radius:7px;background:var(--dsw-specific-input-major,#202226);color:var(--dsw-alias-label-primary,#ececf1);font:inherit;font-size:12.5px;line-height:1.4}",
+			".lt-input::placeholder{color:var(--dsw-alias-label-tertiary,#9a9aa3)}",
+			".lt-input:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#6ea8fe);outline-offset:-1px}",
+			".lt-input[disabled]{opacity:.6;cursor:default}",
+			".lt-send{width:30px;height:30px;flex:none;padding:0;display:grid;place-items:center;border:1px solid var(--dsw-alias-border-l2,#3b3e46);border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary,#b9b9c2);cursor:pointer}",
+			".lt-send:hover:not([disabled]){color:var(--dsw-alias-label-primary,#ececf1);border-color:var(--dsw-alias-border-l3,#4a4d57)}",
+			".lt-send:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#6ea8fe);outline-offset:1px}",
+			".lt-send[disabled]{opacity:.4;cursor:default}",
 			".lt-header{width:28px;height:28px;padding:0;flex:none;display:grid;place-items:center;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary,#b9b9c2);cursor:pointer}",
 			".lt-header:hover{color:var(--dsw-alias-label-primary,#ececf1);background:var(--dsw-alias-interactive-bg-hover,rgba(255,255,255,.06))}",
 			".lt-header:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#6ea8fe);outline-offset:1px}",
@@ -64,6 +74,14 @@ window.__ModuleLoader__.load({
 			);
 		}
 
+		function SendIcon() {
+			return h(
+				"svg",
+				{ width: 15, height: 15, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" },
+				h("path", { d: "M8 12.8V3.6M4.2 7.2L8 3.4l3.8 3.8", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round", strokeLinejoin: "round" }),
+			);
+		}
+
 		async function requestJson(path, init) {
 			const response = await fetch(path, { cache: "no-store", ...init });
 			const payload = await response.json().catch(() => ({}));
@@ -80,6 +98,14 @@ window.__ModuleLoader__.load({
 				method: "POST",
 				headers: { "content-type": "application/json", "x-dsh-thought": "1" },
 				body: JSON.stringify({ sessionId, enabled }),
+			});
+		}
+
+		function askCompanion(sessionId, text) {
+			return requestJson("/thought/ask", {
+				method: "POST",
+				headers: { "content-type": "application/json", "x-dsh-thought": "1" },
+				body: JSON.stringify({ sessionId, text }),
 			});
 		}
 
@@ -134,11 +160,13 @@ window.__ModuleLoader__.load({
 			};
 		}
 
-		function ThoughtPanel({ sessionId }) {
+		function CompanionPanel({ sessionId }) {
 			const [state, setState] = useState(null);
 			const [problem, setProblem] = useState("");
 			const [busy, setBusy] = useState(false);
 			const [stick, setStick] = useState(true);
+			const [question, setQuestion] = useState("");
+			const [asking, setAsking] = useState(false);
 			const scrollRef = useRef(null);
 
 			useEffect(() => {
@@ -152,9 +180,9 @@ window.__ModuleLoader__.load({
 							setState(next);
 							setProblem("");
 						}
-						if (next && (next.enabled || next.running || next.summarizing)) nextDelay = 650;
+						if (next && (next.enabled || next.running || next.busy)) nextDelay = 650;
 					} catch (error) {
-						if (!stopped) setProblem(error instanceof Error ? error.message : "sin conexión con el resumen");
+						if (!stopped) setProblem(error instanceof Error ? error.message : "sin conexión con el compañero");
 					}
 					if (!stopped) timer = setTimeout(tick, nextDelay);
 				};
@@ -187,16 +215,33 @@ window.__ModuleLoader__.load({
 				}
 			};
 
+			const submitQuestion = async (event) => {
+				event.preventDefault();
+				const text = question.trim();
+				if (!text || asking || !state?.enabled) return;
+				setAsking(true);
+				try {
+					const next = await askCompanion(sessionId, text);
+					setState(next);
+					setQuestion("");
+					setProblem("");
+				} catch (error) {
+					setProblem(error instanceof Error ? error.message : "no se pudo preguntar");
+				} finally {
+					setAsking(false);
+				}
+			};
+
 			const status = problem
 				? "sin conexión"
 				: !state
 					? "conectando…"
 					: state.error
-						? "error al resumir"
+						? "error"
 						: !state.enabled
 							? "inactivo"
-							: state.summarizing
-								? "resumiendo…"
+							: state.busy
+								? "explicando…"
 								: state.running
 									? "pensando…"
 									: state.pendingChars > 0
@@ -218,7 +263,7 @@ window.__ModuleLoader__.load({
 							disabled: !state || busy,
 							onChange: toggleMode,
 						}),
-						h("span", null, "Resumir pensamiento"),
+						h("span", null, "Activar compañero"),
 					),
 					h("span", { className: "lt-status", role: "status" }, status),
 				),
@@ -240,21 +285,52 @@ window.__ModuleLoader__.load({
 								"p",
 								{ className: "lt-note" },
 								state?.enabled
-									? "Esperando el primer fragmento de pensamiento."
-									: "Activá “Resumir pensamiento” para seguir la dirección del agente mientras trabaja.",
+									? "El compañero está mirando lo que piensa el agente. Las explicaciones van a aparecer acá."
+									: "Activá el compañero para que otro agente te explique en vivo qué está pensando el agente, hacia dónde va y lo que no entiendas.",
 							)
 						: h(
 								"ol",
 								{ className: "lt-list" },
-								entries.map((entry) =>
-									h(
+								entries.map((entry) => {
+									const fromUser = entry.role === "user";
+									return h(
 										"li",
-										{ key: entry.id, className: "lt-entry" },
-										h("time", { className: "lt-time", dateTime: new Date(entry.at).toISOString() }, clock(entry.at)),
-										h("p", { className: "lt-text" }, entry.text),
-									),
-								),
+										{ key: entry.id, className: "lt-entry", "data-role": entry.role },
+										h(
+											"time",
+											{ className: "lt-time", dateTime: new Date(entry.at).toISOString() },
+											clock(entry.at),
+											fromUser ? h("span", { className: "lt-who" }, " · vos") : null,
+										),
+										h("p", { className: fromUser ? "lt-question" : "lt-text" }, entry.text),
+									);
+								}),
 							),
+				),
+				h(
+					"form",
+					{ className: "lt-composer", onSubmit: submitQuestion },
+					h("input", {
+						className: "lt-input",
+						type: "text",
+						value: question,
+						maxLength: 1200,
+						placeholder: state?.enabled ? "Preguntale qué no entendés…" : "Activá el compañero para preguntar",
+						"aria-label": "Pregunta para el compañero",
+						disabled: !state?.enabled || asking,
+						onChange: (event) => setQuestion(event.target.value),
+					}),
+					h(
+						"button",
+						{
+							type: "submit",
+							className: "lt-send",
+							title: "Preguntar al compañero",
+							"aria-label": "Preguntar al compañero",
+							disabled: !state?.enabled || asking || !question.trim(),
+						},
+						h(SendIcon),
+					),
 				),
 			);
 		}
@@ -265,8 +341,8 @@ window.__ModuleLoader__.load({
 				{
 					type: "button",
 					className: "lt-header",
-					title: "Abrir resumen en vivo",
-					"aria-label": "Abrir resumen en vivo",
+					title: "Abrir compañero del pensamiento",
+					"aria-label": "Abrir compañero del pensamiento",
 					onClick: open,
 				},
 				h(ThoughtIcon, { size: 16 }),
@@ -282,13 +358,13 @@ window.__ModuleLoader__.load({
 						id: TAB_ID,
 						kind: KIND,
 						priority: "extension",
-						title: () => "Resumen en vivo",
+						title: () => "Compañero",
 						guide: [
 							{
-								id: "summary",
+								id: "companion",
 								order: 50,
-								title: () => "Resumen en vivo",
-								description: () => "Sigue en vivo la dirección del pensamiento del agente.",
+								title: () => "Compañero",
+								description: () => "Otro agente sigue y explica el pensamiento de éste, y responde tus dudas.",
 								icon: ThoughtIcon,
 							},
 						],
@@ -296,7 +372,7 @@ window.__ModuleLoader__.load({
 				"live-thought: sidebar type",
 			);
 			ctx.slots.inject("sidebar.right.pane.tab", () =>
-				ctx.slots.register({ name: "sidebar.right.pane.tab", key: TAB_ID }, ThoughtPanel),
+				ctx.slots.register({ name: "sidebar.right.pane.tab", key: TAB_ID }, CompanionPanel),
 			);
 			ctx.slots.inject("conversation.session.header.utilities", () =>
 				ctx.slots.register(

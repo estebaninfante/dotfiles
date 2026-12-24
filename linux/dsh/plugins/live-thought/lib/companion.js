@@ -12,7 +12,7 @@ export const SYSTEM_PROMPT = [
 	"Sin markdown, sin viñetas, sin encabezados, sin preámbulo. Sé concreto y útil; enseñá usando el propio trabajo del agente como ejemplo.",
 ].join(" ");
 
-const MAX_OUTPUT_TOKENS = 320;
+const MAX_OUTPUT_TOKENS = 900;
 const MAX_RECENT_CHARS = 4200;
 const MAX_DIALOGUE_CHARS = 1800;
 

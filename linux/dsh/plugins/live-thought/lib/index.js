@@ -1,27 +1,30 @@
 /**
  * dsh-local-live-thought — host half.
  *
- * Sigue el razonamiento en vivo del agente raíz (agent/assistant-stream) y,
- * cuando el usuario activa el modo en la barra lateral, pide en paralelo a un
- * modelo rápido un resumen breve de cada fragmento nuevo. No escribe en la
- * sesión ni cambia el turno: sólo publica estado por HTTP para la UI.
+ * Sigue el razonamiento en vivo de cada agente (también los subagentes) y,
+ * cuando la persona activa el compañero, pide en paralelo a un modelo rápido
+ * que explique qué hace, hacia dónde va y qué significan las ideas nuevas.
+ * La persona puede preguntarle lo que no entienda. No se escribe en la sesión
+ * observada ni se toca su turno: todo vive en memoria y se publica por HTTP.
  *
  * Rutas (loopback, servidas por webServer):
- *   GET  /thought/state?session=<id>  estado, resumenes y actividad
- *   POST /thought/mode                { sessionId, enabled }
+ *   GET  /thought/state?session=<id>   estado, explicaciones y preguntas
+ *   POST /thought/mode                 { sessionId, enabled }
+ *   POST /thought/ask                  { sessionId, text }
  */
+import { buildAutomaticInput, buildQuestionInput, runCompanion } from "./companion.js";
+
 const SESSION_ID = /^[A-Za-z0-9:._-]{8,160}$/;
 const MAX_BODY = 16 * 1024;
 const MAX_PENDING = 8000;
+const MAX_RECENT = 6000;
 const MAX_ENTRIES = 200;
+const MAX_QUESTION = 1200;
 const CHUNK_CHARS = 1200;
-const IDLE_MS = 700;
-const TIMEOUT_MS = 25000;
+const IDLE_MS = 900;
+const TIMEOUT_MS = 30000;
 const DEFAULT_PROVIDER = "opencode-go";
 const DEFAULT_MODEL = "deepseek-v4.1-flash";
-
-const SYSTEM_PROMPT =
-	"Sos un lector de pensamiento en vivo. Recibís el fragmento nuevo del razonamiento de un agente que trabaja y la dirección resumida hasta ahora. Escribí en español una o dos frases muy breves, en presente y sin preámbulo, que digan qué está considerando, decidiendo o hacia dónde va. Resumí sólo el fragmento nuevo; no repitas lo ya resumido. No inventes. Si el fragmento es código, comandos o datos, describí su propósito en lenguaje llano. Sin markdown, sin viñetas, sin comillas.";
 
 function sendJson(res, status, payload) {
 	res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -52,33 +55,19 @@ function readJsonBody(req) {
 	});
 }
 
-function isRootSession(session) {
-	const header = session?.header;
-	if (!header) return true;
-	if (header.origin === "subagent") return false;
-	if ((header.delegationDepth ?? 0) > 0) return false;
-	return true;
-}
-
-function cleanSummary(text) {
-	return String(text ?? "")
-		.replace(/\r/g, "")
-		.replace(/^[\s>*#-]+/gm, "")
-		.replace(/\n+/g, " ")
-		.replace(/\s{2,}/g, " ")
-		.trim()
-		.slice(0, 480);
-}
-
 function messageOf(error) {
-	return String(error?.message ?? error ?? "desconocido").slice(0, 240);
+	return String(error?.message ?? error ?? "desconocido").slice(0, 260);
+}
+
+function isNovedad(text) {
+	return /^sin novedad[.!]?$/i.test(String(text ?? "").trim());
 }
 
 export function apply(ctx, config = {}) {
 	const provider = String(config?.provider || DEFAULT_PROVIDER);
 	const model = String(config?.model || DEFAULT_MODEL);
 	const sessions = new Map();
-	let messageSeq = 0;
+	let entrySeq = 0;
 
 	function ensure(sessionId) {
 		let state = sessions.get(sessionId);
@@ -87,13 +76,16 @@ export function apply(ctx, config = {}) {
 			sessionId,
 			enabled: false,
 			running: false,
-			summarizing: false,
+			busy: false,
+			blocked: false,
 			error: "",
 			entries: [],
 			seq: 0,
 			pending: "",
+			recent: "",
 			timer: null,
 			controller: null,
+			queue: [],
 		};
 		sessions.set(sessionId, state);
 		return state;
@@ -104,129 +96,166 @@ export function apply(ctx, config = {}) {
 			sessionId: state.sessionId,
 			enabled: state.enabled,
 			running: state.running,
-			summarizing: state.summarizing,
+			busy: state.busy,
 			error: state.error,
 			pendingChars: state.pending.length,
-			entries: state.entries.map((entry) => ({ id: entry.id, at: entry.at, text: entry.text })),
+			entries: state.entries.map((entry) => ({
+				id: entry.id,
+				at: entry.at,
+				role: entry.role,
+				text: entry.text,
+			})),
 			model: { provider, model },
 		};
 	}
 
-	/** Una llamada auxiliar: no toca el historial ni el turno del agente. */
-	async function generate(sessionId, state, fragment) {
-		const llm = typeof ctx.get === "function" ? ctx.get("llm") : ctx.llm;
-		if (!llm || typeof llm.prepareCall !== "function") throw new Error("el harness no expone el servicio de modelos");
-		const controller = new AbortController();
-		state.controller = controller;
-		const timeout = setTimeout(() => controller.abort(new Error("tiempo agotado")), TIMEOUT_MS);
-		try {
-			const prepared = await llm.prepareCall(
-				{ provider, model, maxTokens: 160, temperature: 0.2 },
-				controller.signal,
-				(controls, info) => {
-					const efforts = info?.reasoning?.efforts ?? [];
-					const low = efforts.find((effort) => effort?.id === "low") ?? efforts.find((effort) => effort?.id === "minimal");
-					return low ? { ...controls, reasoningEffort: low.id } : controls;
-				},
-			);
-			const previous = state.entries.length ? state.entries[state.entries.length - 1].text : "";
-			const input = `Dirección anterior: ${previous || "(sin resumen todavía)"}\n\nFragmento nuevo:\n${fragment}`;
-			const message = {
-				id: `thought-${Date.now()}-${++messageSeq}`,
-				role: "user",
-				content: [{ type: "text", text: input }],
-				source: { kind: "user" },
-			};
-			const options = {
-				...prepared.config,
-				messages: [message],
-				system: SYSTEM_PROMPT,
-				sessionId,
-				purpose: "thought-summary",
-				signal: controller.signal,
-			};
-			let out = "";
-			for await (const chunk of prepared.stream(options)) {
-				if (chunk.type === "text-delta") {
-					out += chunk.text;
-					continue;
-				}
-				if (chunk.type === "finish" && (chunk.reason?.kind === "error" || chunk.reason?.kind === "aborted")) {
-					throw new Error(chunk.reason.failure?.message || "la llamada se interrumpió");
-				}
-			}
-			const summary = cleanSummary(out);
-			if (!summary) throw new Error("el modelo no devolvió resumen");
-			return summary;
-		} finally {
-			clearTimeout(timeout);
-			if (state.controller === controller) state.controller = null;
-		}
+	function pushEntry(state, role, text) {
+		const clean = String(text ?? "").trim();
+		if (!clean) return;
+		state.entries.push({ id: `companion-${++entrySeq}`, at: Date.now(), role, text: clean });
+		if (state.entries.length > MAX_ENTRIES) state.entries.splice(0, state.entries.length - MAX_ENTRIES);
 	}
 
-	function schedule(sessionId, delay) {
+	function clearTimer(state) {
+		if (!state.timer) return;
+		clearTimeout(state.timer);
+		state.timer = null;
+	}
+
+	function schedulePending(sessionId, delay) {
 		const state = sessions.get(sessionId);
-		if (!state || !state.enabled || state.summarizing) return;
-		if (state.timer) clearTimeout(state.timer);
+		if (!state || !state.enabled || state.busy || state.blocked || state.queue.length || state.timer) return;
+		if (!state.pending.trim()) return;
 		state.timer = setTimeout(() => {
 			state.timer = null;
-			void flush(sessionId);
+			flushPending(sessionId);
 		}, Math.max(0, delay));
 	}
 
-	async function flush(sessionId) {
+	/** Pasa el próximo trozo de razonamiento a la cola del compañero. */
+	function flushPending(sessionId) {
 		const state = sessions.get(sessionId);
-		if (!state || !state.enabled || state.summarizing) return;
+		if (!state || !state.enabled || state.busy || state.blocked || state.queue.length) return;
 		if (!state.pending.trim()) return;
 		const text = state.pending.slice(0, CHUNK_CHARS);
 		state.pending = state.pending.slice(text.length);
-		state.summarizing = true;
+		state.queue.push({ kind: "fragment", text });
+		void runQueue(sessionId);
+	}
+
+	function flushNow(sessionId) {
+		const state = sessions.get(sessionId);
+		if (!state || !state.enabled || state.blocked) return;
+		clearTimer(state);
+		if (state.pending.trim() && !state.busy && !state.queue.length) flushPending(sessionId);
+	}
+
+	async function runQueue(sessionId) {
+		const state = sessions.get(sessionId);
+		if (!state || !state.enabled || state.busy) return;
+		const job = state.queue.shift();
+		if (!job) {
+			schedulePending(sessionId, state.pending.length >= CHUNK_CHARS ? 0 : IDLE_MS);
+			return;
+		}
+		state.busy = true;
 		state.error = "";
-		let failed = false;
+		const controller = new AbortController();
+		state.controller = controller;
+		const timeout = setTimeout(() => controller.abort(new Error("tiempo agotado")), TIMEOUT_MS);
+		let completed = false;
 		try {
-			const summary = await generate(sessionId, state, text);
-			state.entries.push({ id: `thought-${sessionId}-${++state.seq}`, at: Date.now(), text: summary });
-			if (state.entries.length > MAX_ENTRIES) state.entries.splice(0, state.entries.length - MAX_ENTRIES);
+			let input;
+			if (job.kind === "question") {
+				input = buildQuestionInput(state.recent, state.entries, job.text);
+			} else {
+				const previous = [...state.entries].reverse().find((entry) => entry.role === "companion")?.text ?? "";
+				input = buildAutomaticInput(previous, job.text);
+			}
+			const text = await runCompanion({
+				ctx,
+				provider,
+				model,
+				input,
+				signal: controller.signal,
+				sessionId,
+				purpose: job.kind === "question" ? "thought-question" : "thought-companion",
+			});
+			completed = true;
+			if (state.enabled && !(job.kind === "fragment" && isNovedad(text))) pushEntry(state, "companion", text);
+			state.blocked = false;
 		} catch (error) {
-			state.pending = (text + state.pending).slice(-MAX_PENDING);
-			if (state.enabled) {
+			if (job.kind === "fragment") state.pending = (job.text + state.pending).slice(-MAX_PENDING);
+			if (state.enabled && !completed && !controller.signal.aborted) {
 				state.error = messageOf(error);
-				failed = true;
+				state.blocked = true;
 			}
 		} finally {
-			state.summarizing = false;
-			if (state.enabled && !failed && state.pending.trim()) schedule(sessionId, 0);
+			clearTimeout(timeout);
+			if (state.controller === controller) state.controller = null;
+			state.busy = false;
+			if (state.enabled && !state.blocked && state.queue.length) void runQueue(sessionId);
+			else if (state.enabled && !state.blocked) schedulePending(sessionId, state.pending.length >= CHUNK_CHARS ? 0 : IDLE_MS);
 		}
 	}
 
 	function noteReasoning(sessionId, delta) {
 		const state = ensure(sessionId);
-		state.pending = (state.pending + delta).slice(-MAX_PENDING);
-		if (!state.enabled || state.summarizing) return;
-		if (state.pending.length >= CHUNK_CHARS) schedule(sessionId, 0);
-		else schedule(sessionId, IDLE_MS);
+		const text = String(delta ?? "");
+		if (!text) return;
+		state.running = true;
+		state.recent = (state.recent + text).slice(-MAX_RECENT);
+		state.pending = (state.pending + text).slice(-MAX_PENDING);
+		if (!state.enabled) return;
+		state.blocked = false;
+		state.error = "";
+		if (state.busy) return;
+		if (state.pending.length >= CHUNK_CHARS) {
+			clearTimer(state);
+			flushPending(sessionId);
+		} else {
+			clearTimer(state);
+			schedulePending(sessionId, IDLE_MS);
+		}
 	}
 
 	function setEnabled(sessionId, enabled) {
 		const state = ensure(sessionId);
-		state.enabled = Boolean(enabled);
+		const on = Boolean(enabled);
+		state.enabled = on;
 		state.error = "";
-		if (state.enabled) {
-			if (state.pending.trim()) schedule(sessionId, 0);
-			return;
+		state.blocked = false;
+		if (on) {
+			if (state.pending.trim()) schedulePending(sessionId, 0);
+			return state;
 		}
-		if (state.timer) {
-			clearTimeout(state.timer);
-			state.timer = null;
-		}
+		clearTimer(state);
+		const queued = state.queue.filter((job) => job.kind === "fragment").map((job) => job.text).join("");
+		state.queue.length = 0;
+		if (queued) state.pending = (queued + state.pending).slice(-MAX_PENDING);
 		if (state.controller) state.controller.abort();
+		return state;
 	}
 
-	// El razonamiento llega por deltas del proveedor, antes de que exista un
-	// mensaje durable. Éste es el único punto que ve el texto mientras piensa.
+	function ask(sessionId, rawText) {
+		const state = ensure(sessionId);
+		const text = String(rawText ?? "").trim().slice(0, MAX_QUESTION);
+		if (!text) return { error: "empty-question", status: 400, message: "Escribí una pregunta." };
+		if (!state.enabled) return { error: "inactive", status: 409, message: "Activá el compañero antes de preguntar." };
+		pushEntry(state, "user", text);
+		state.blocked = false;
+		state.error = "";
+		const job = { kind: "question", text };
+		const beforeFragment = state.queue.findIndex((item) => item.kind === "fragment");
+		if (beforeFragment >= 0) state.queue.splice(beforeFragment, 0, job);
+		else state.queue.push(job);
+		void runQueue(sessionId);
+		return { state };
+	}
+
 	ctx.on("agent/assistant-stream", ({ agent, frame }) => {
 		const session = agent?.session;
-		if (!session || !isRootSession(session)) return;
+		if (!session) return;
 		const state = ensure(session.id);
 		if (frame.type === "start") {
 			state.running = true;
@@ -234,35 +263,32 @@ export function apply(ctx, config = {}) {
 		}
 		if (frame.type === "end") {
 			state.running = false;
-			if (state.enabled) schedule(session.id, 0);
+			flushNow(session.id);
 			return;
 		}
 		if (frame.type !== "chunk") return;
 		const chunk = frame.chunk;
 		if (chunk.type === "reasoning-delta") {
-			state.running = true;
-			const delta = String(chunk.text ?? "");
-			if (delta) noteReasoning(session.id, delta);
+			noteReasoning(session.id, chunk.text);
 			return;
 		}
 		if (chunk.type === "text-delta" || (chunk.type === "block-end" && chunk.block?.type === "reasoning")) {
 			state.running = false;
-			if (state.enabled) schedule(session.id, 0);
+			flushNow(session.id);
 			return;
 		}
 		if (chunk.type === "finish") {
 			state.running = false;
-			if (state.enabled) schedule(session.id, 0);
+			flushNow(session.id);
 		}
 	});
 
 	ctx.on("session/event", (session, event) => {
-		if (!isRootSession(session)) return;
 		if (event.type !== "assistant/message" && event.type !== "assistant/attempt" && event.type !== "turn/end") return;
 		const state = sessions.get(session.id);
 		if (!state) return;
 		state.running = false;
-		if (state.enabled) schedule(session.id, 0);
+		flushNow(session.id);
 	});
 
 	function registerRoute(path, handlers) {
@@ -301,15 +327,26 @@ export function apply(ctx, config = {}) {
 			const body = await readJsonBody(req);
 			const sessionId = String(body?.sessionId ?? "").trim();
 			if (!SESSION_ID.test(sessionId)) return sendJson(res, 400, { error: "missing-session" });
-			setEnabled(sessionId, body?.enabled === true);
-			sendJson(res, 200, snapshot(ensure(sessionId)));
+			sendJson(res, 200, snapshot(setEnabled(sessionId, body?.enabled === true)));
+		},
+	});
+
+	registerRoute("/thought/ask", {
+		POST: async (req, res) => {
+			const body = await readJsonBody(req);
+			const sessionId = String(body?.sessionId ?? "").trim();
+			if (!SESSION_ID.test(sessionId)) return sendJson(res, 400, { error: "missing-session" });
+			const result = ask(sessionId, body?.text);
+			if (result.error) return sendJson(res, result.status, { error: result.error, message: result.message });
+			sendJson(res, 200, snapshot(result.state));
 		},
 	});
 
 	ctx.effect(() => () => {
 		for (const state of sessions.values()) {
-			if (state.timer) clearTimeout(state.timer);
+			clearTimer(state);
 			if (state.controller) state.controller.abort();
+			state.queue.length = 0;
 		}
 		sessions.clear();
 	});
