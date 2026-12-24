@@ -159,6 +159,7 @@ def revisar_dsh():
             comando = ["timeout", "20"]
             comando += ["zstdcat", ruta] if nombre.endswith(".zstd") else ["cat", ruta]
             ultimo = None
+            codigo = None
             try:
                 with subprocess.Popen(
                     comando,
@@ -177,17 +178,24 @@ def revisar_dsh():
                             ultimo = "turn/end"
                     codigo = proceso.wait()
             except OSError:
-                avisar("dsh: no pude leer una sesión")
-                continue
+                codigo = None
+            sesion = os.path.basename(dirpath)
+            if sesion.startswith("session-"):
+                sesion = sesion[len("session-"):]
             if codigo == 124:
                 avisar("dsh: una sesión tardó demasiado en leerse")
+                if AHORA - mtime < 300:
+                    abiertos.append(sesion + " (ilegible)")
                 continue
             if codigo != 0:
+                # Una sesión que se está escribiendo puede quedar ilegible un
+                # instante. Si es reciente, no dar por libre al agente.
+                if AHORA - mtime < 300:
+                    abiertos.append(sesion + " (ilegible)")
+                else:
+                    avisar("dsh: no pude leer una sesión vieja")
                 continue
             if ultimo == "turn/start":
-                sesion = os.path.basename(dirpath)
-                if sesion.startswith("session-"):
-                    sesion = sesion[len("session-"):]
                 abiertos.append(sesion)
     if abiertos:
         muestra = ", ".join(sorted(abiertos)[:3])
