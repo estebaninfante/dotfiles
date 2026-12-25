@@ -144,8 +144,15 @@ if [[ -z "$entry" ]]; then
         head -n1 || true)"
     [[ -n "$entry" ]] || die "La entrada UEFI «$EFI_LABEL» no apareció."
 fi
-if ! as_root efibootmgr --bootnum "$entry" --active >/dev/null 2>&1; then
-    die "No pude activar la entrada UEFI «$EFI_LABEL»."
+# efibootmgr 18 falla al activar una entrada que no es la última de su lista.
+# La entrada nueva nace activa; si ya lo está, no hay nada que cambiar.
+entry_line="$(efibootmgr 2>/dev/null |
+    grep -E "^Boot${entry}\\*? " | head -n1 || true)"
+[[ -n "$entry_line" ]] || die "La entrada UEFI «$EFI_LABEL» desapareció."
+if [[ "$entry_line" != "Boot${entry}*"* ]]; then
+    if ! as_root efibootmgr --bootnum "$entry" --active >/dev/null 2>&1; then
+        die "No pude activar la entrada UEFI «$EFI_LABEL»."
+    fi
 fi
 
 # Algunos firmwares ignoran BootNext si la entrada no está en BootOrder.
