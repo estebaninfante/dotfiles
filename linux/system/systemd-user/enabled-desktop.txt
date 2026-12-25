@@ -5,3 +5,6 @@
 # Ejemplos de lo que podría ir acá (hoy se manejan aparte):
 #   rig-discord-bot.service
 #   rig-telegram-bot.service
+
+# Informa si la prueba de reinicio a Windows terminó en Windows o volvió a Omarchy.
+prueba-reinicio-windows.service

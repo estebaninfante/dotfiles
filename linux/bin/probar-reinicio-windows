@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# probar-reinicio-windows — prueba real del arranque a Windows y su detección.
+#
+# `probar` arma la prueba y reinicia con reboot-to-windows. Al volver a Omarchy,
+# prueba-reinicio-windows.service corre `check` y decide:
+#   - windows: Windows Boot Manager arrancó (cambió BOOTSTAT.DAT en su ESP, o el
+#     log de la copia de rEFInd muestra que eligió Windows);
+#   - omarchy: no hay señales de Windows; la máquina volvió directo a Omarchy.
+# El resultado queda en ~/.local/state/reboot-windows-test/resultado.json.
+set -euo pipefail
+
+STATE_DIR="${STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/reboot-windows-test}"
+PENDING="$STATE_DIR/pendiente.json"
+RESULT="$STATE_DIR/resultado.json"
+LOG="$STATE_DIR/registro.log"
+REFIND_CONF="${REFIND_CONF:-/boot/EFI/refind/refind.conf}"
+WINDOWS_TITLE="${WINDOWS_TITLE:-Windows 11}"
+BOOT_TO_WINDOWS="${REBOOT_TO_WINDOWS:-$HOME/dotfiles/linux/bin/reboot-to-windows}"
+refind_dir="${REFIND_CONF%/*}"
+windows_dir="${refind_dir%/*}/refind-windows"
+
+as_root() {
+    sudo --non-interactive "$@"
+}
+
+usage() {
+    cat <<'EOF'
+uso: probar-reinicio-windows [probar|preparar|check|estado [--json]|olvidar]
+  probar (default)  arma la prueba y reinicia a Windows
+  preparar          arma y deja listo el próximo arranque sin reiniciar
+  check             detecta el resultado de la prueba pendiente
+  estado            muestra el último resultado
+  olvidar           descarta una prueba pendiente
+EOF
+}
+
+windows_esp_guid() {
+    as_root awk -v title="menuentry \"$WINDOWS_TITLE\"" '
+        index($0, title) { inside=1; next }
+        inside && /^[[:space:]]*}/ { exit }
+        inside && /^[[:space:]]*volume[[:space:]]/ { print tolower($2); exit }
+    ' "$REFIND_CONF" 2>/dev/null || true
+}
+
+# "mtime:tamaño:sha256" del BOOTSTAT.DAT en la ESP de Windows, o vacío si falla.
+read_bootstat() {
+    local guid mp out="" hash
+    guid="$(windows_esp_guid)"
+    [[ -n "$guid" ]] || return 0
+    mp="$(mktemp -d)" || return 0
+    if as_root mount -o ro "/dev/disk/by-partuuid/$guid" "$mp" 2>/dev/null; then
+        if as_root test -f "$mp/EFI/Microsoft/Boot/BOOTSTAT.DAT"; then
+            out="$(as_root stat -c '%Y:%s' "$mp/EFI/Microsoft/Boot/BOOTSTAT.DAT" 2>/dev/null || true)"
+            hash="$(as_root sha256sum "$mp/EFI/Microsoft/Boot/BOOTSTAT.DAT" 2>/dev/null |
+                awk '{print $1}' || true)"
+            out="$out:$hash"
+        fi
+        as_root umount "$mp" 2>/dev/null || true
+    fi
+    rmdir "$mp" 2>/dev/null || true
+    printf '%s' "$out"
+}
+
+# "mtime:tamaño" del log de la copia de rEFInd que arranca Windows, o vacío.
+read_logstat() {
+    as_root stat -c '%Y:%s' "$windows_dir/refind.log" 2>/dev/null || true
+}
+
+read_log_tail() {
+    as_root tail -n 40 "$windows_dir/refind.log" 2>/dev/null || true
+}
+
+boot_id() {
+    cat /proc/sys/kernel/random/boot_id 2>/dev/null || true
+}
+
+arm() {
+    mkdir -p "$STATE_DIR"
+    local bootstat logstat now iso
+    bootstat="$(read_bootstat)"
+    logstat="$(read_logstat)"
+    now="$(date +%s)"
+    iso="$(date -Iseconds)"
+    jq -n \
+        --argjson armedAt "$now" \
+        --arg armedIso "$iso" \
+        --arg bootId "$(boot_id)" \
+        --arg baselineBootstat "$bootstat" \
+        --arg baselineRefindLog "$logstat" \
+        '{armedAt:$armedAt, armedIso:$armedIso, bootId:$bootId,
+          baselineBootstat:$baselineBootstat, baselineRefindLog:$baselineRefindLog}' \
+        > "$PENDING.tmp"
+    mv "$PENDING.tmp" "$PENDING"
+}
+
+notify_result() {
+    local titulo="$1" detalle="$2"
+    if command -v notify-send >/dev/null 2>&1; then
+        timeout 3 notify-send -a "Prueba de reinicio" "$titulo" "$detalle" 2>/dev/null || true
+    fi
+    if [[ -x "$HOME/.local/bin/notify-ntfy.sh" ]]; then
+        timeout 8 "$HOME/.local/bin/notify-ntfy.sh" "Prueba de reinicio" "$titulo: $detalle" >/dev/null 2>&1 || true
+    fi
+}
+
+check_test() {
+    [[ -f "$PENDING" ]] || return 0
+    local armed_boot
+    armed_boot="$(jq -r '.bootId // ""' "$PENDING")"
+    if [[ "$armed_boot" == "$(boot_id)" ]]; then
+        printf 'Prueba pendiente en este mismo arranque; falta reiniciar.\n'
+        return 0
+    fi
+
+    local armed_at armed_iso bb_before bl_before bb_after bl_after
+    armed_at="$(jq -r '.armedAt // 0' "$PENDING")"
+    armed_iso="$(jq -r '.armedIso // ""' "$PENDING")"
+    bb_before="$(jq -r '.baselineBootstat // ""' "$PENDING")"
+    bl_before="$(jq -r '.baselineRefindLog // ""' "$PENDING")"
+    bb_after="$(read_bootstat)"
+    bl_after="$(read_logstat)"
+
+    local bb_cambio=false log_cambio=false muestra_windows=false muestra_omarchy=false
+    [[ -n "$bb_after" && "$bb_after" != "$bb_before" ]] && bb_cambio=true
+    [[ -n "$bl_after" && "$bl_after" != "$bl_before" ]] && log_cambio=true
+    local log_tail=""
+    if [[ "$log_cambio" == true ]]; then
+        log_tail="$(read_log_tail)"
+        grep -qiF "$WINDOWS_TITLE" <<< "$log_tail" && muestra_windows=true
+        grep -qiF "Omarchy" <<< "$log_tail" && muestra_omarchy=true
+    fi
+
+    local resultado titulo detalle confiable=true
+    if [[ "$bb_cambio" == true || "$muestra_windows" == true ]]; then
+        resultado="windows"
+        titulo="Quedó en Windows"
+        detalle="Windows Boot Manager arrancó después de la prueba."
+    else
+        resultado="omarchy"
+        titulo="Volvió a Omarchy"
+        detalle="No hubo señales de Windows; la máquina volvió directo a Omarchy."
+        if [[ -z "$bb_after" || -z "$bl_after" ]]; then
+            confiable=false
+            detalle="No pude leer BOOTSTAT.DAT ni el log de rEFInd; no hay señales de Windows, pero la detección es incompleta."
+        fi
+    fi
+
+    local now iso
+    now="$(date +%s)"
+    iso="$(date -Iseconds)"
+    jq -n \
+        --arg resultado "$resultado" \
+        --arg titulo "$titulo" \
+        --arg detalle "$detalle" \
+        --argjson confiable "$confiable" \
+        --argjson armedAt "$armed_at" \
+        --argjson checkedAt "$now" \
+        --arg armedIso "$armed_iso" \
+        --arg checkedIso "$iso" \
+        --arg bbAntes "$bb_before" \
+        --arg bbDespues "$bb_after" \
+        --arg logAntes "$bl_before" \
+        --arg logDespues "$bl_after" \
+        --arg logMuestra "$log_tail" \
+        --argjson bbCambio "$bb_cambio" \
+        --argjson logCambio "$log_cambio" \
+        --argjson windowsLog "$muestra_windows" \
+        --argjson omarchyLog "$muestra_omarchy" \
+        '{resultado:$resultado, titulo:$titulo, detalle:$detalle, confiable:$confiable,
+          armedAt:$armedAt, checkedAt:$checkedAt, armedIso:$armedIso, checkedIso:$checkedIso,
+          evidencia:{bootstatAntes:$bbAntes, bootstatDespues:$bbDespues, bootstatCambio:$bbCambio,
+            refindLogAntes:$logAntes, refindLogDespues:$logDespues, refindLogCambio:$logCambio,
+            refindLogMuestra:$logMuestra, muestraWindows:$windowsLog, muestraOmarchy:$omarchyLog}}' \
+        > "$RESULT.tmp"
+    mv "$RESULT.tmp" "$RESULT"
+    rm -f "$PENDING"
+    printf '%s %s — %s\n' "$iso" "$titulo" "$detalle" >> "$LOG"
+    printf '%s: %s\n' "$titulo" "$detalle"
+    notify_result "$titulo" "$detalle"
+}
+
+estado() {
+    if [[ "${1:-}" == "--json" && -f "$RESULT" ]]; then
+        cat "$RESULT"
+        return 0
+    fi
+    if [[ -f "$RESULT" ]]; then
+        jq -r '"Última prueba: " + .titulo + " (" + .checkedIso + ")\n" + .detalle' "$RESULT"
+    else
+        echo "No hay resultado de prueba todavía."
+    fi
+    if [[ -f "$PENDING" ]]; then
+        jq -r '"Prueba pendiente armada en " + .armedIso' "$PENDING"
+    fi
+}
+
+run_test() {
+    local no_reboot="$1"
+    arm
+    if [[ "$no_reboot" == "1" ]]; then
+        "$BOOT_TO_WINDOWS" --no-reboot
+        printf 'Prueba armada; próximo arranque listo sin reiniciar.\n'
+        return 0
+    fi
+    if [[ -x "$HOME/.local/bin/notify-ntfy.sh" ]]; then
+        timeout 8 "$HOME/.local/bin/notify-ntfy.sh" "Prueba de reinicio a Windows" \
+            "Reiniciando para probar el arranque a Windows." >/dev/null 2>&1 || true
+    fi
+    if ! "$BOOT_TO_WINDOWS"; then
+        rm -f "$PENDING"
+        printf 'No se pudo preparar el reinicio; prueba cancelada.\n' >&2
+        return 1
+    fi
+}
+
+case "${1:-probar}" in
+    probar|run) run_test 0 ;;
+    preparar|--no-reboot) run_test 1 ;;
+    check) check_test ;;
+    estado) estado "${2:-}" ;;
+    olvidar)
+        rm -f "$PENDING"
+        echo "Prueba pendiente olvidada."
+        ;;
+    -h|--help) usage ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,11 @@
+[Unit]
+Description=Detecta si la prueba de reinicio a Windows quedó en Windows o volvió a Omarchy
+After=local-fs.target
+ConditionPathExists=%h/.local/state/reboot-windows-test/pendiente.json
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/probar-reinicio-windows check
+
+[Install]
+WantedBy=default.target
