@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Vigila un objetivo de DSH y, cuando termina, avisa por ntfy y apaga la maquina.
+# Uso: goal-shutdown-watch --session-file ARCHIVO --goal-id ID [--interval SEG]
+#                            [--once] [--dry-run]
+set -u
+
+SESSION_FILE=""
+GOAL_ID=""
+INTERVAL=60
+ONCE=0
+DRY_RUN=0
+PYTHON_BIN="${WATCH_PYTHON_BIN:-/usr/bin/python3}"
+NOTIFY_BIN="/home/eztvn/.local/bin/notify-ntfy.sh"
+STATE_HOME="${XDG_STATE_HOME:-${HOME:-/home/eztvn}/.local/state}"
+LOG="${STATE_HOME}/agent-goal-watch/watch.log"
+
+usage() {
+  echo "usage: $0 --session-file FILE --goal-id ID [--interval SEG] [--once] [--dry-run]" >&2
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --session-file)
+      SESSION_FILE="${2:-}"
+      shift 2
+      ;;
+    --goal-id)
+      GOAL_ID="${2:-}"
+      shift 2
+      ;;
+    --interval)
+      INTERVAL="${2:-60}"
+      shift 2
+      ;;
+    --once)
+      ONCE=1
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    *)
+      usage
+      exit 2
+      ;;
+  esac
+done
+
+if [ -z "$SESSION_FILE" ] || [ -z "$GOAL_ID" ]; then
+  usage
+  exit 2
+fi
+mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+
+phase_of() {
+  "$PYTHON_BIN" - "$SESSION_FILE" "$GOAL_ID" <<'PY'
+import json
+import sys
+
+path, wanted = sys.argv[1], sys.argv[2]
+try:
+    with open(path, encoding="utf-8") as source:
+        data = json.load(source)
+    row = data.get("record", {}).get("rows", {}).get("goal", {})
+    current = row.get("val", {}).get("current", {})
+    goal = current.get("goal", {})
+    if goal.get("id") != wanted:
+        print("other-goal")
+    else:
+        print(goal.get("phase") or "unknown")
+except Exception:
+    print("unreadable")
+PY
+}
+
+last=""
+notified=0
+while true; do
+  phase="$(phase_of)"
+  if [ "$phase" != "$last" ]; then
+    printf '%s phase=%s\n' "$(date -Is)" "$phase" >>"$LOG" 2>/dev/null || true
+    last="$phase"
+  fi
+  if [ "$ONCE" -eq 1 ]; then
+    echo "$phase"
+    exit 0
+  fi
+  case "$phase" in
+    completed|blocked|cancelled|failed)
+      if [ "$DRY_RUN" -eq 1 ]; then
+        echo "would notify and poweroff: $phase"
+        exit 0
+      fi
+      if [ "$notified" -eq 0 ]; then
+        if [ -x "$NOTIFY_BIN" ]; then
+          "$NOTIFY_BIN" "Apagado automatico" "El objetivo de MausBot termino (${phase}). Apago la maquina." 4 computer || true
+        fi
+        notified=1
+        sleep 3
+      fi
+      if /usr/bin/sudo -n /usr/bin/systemctl poweroff; then
+        exit 0
+      fi
+      if /usr/bin/systemctl poweroff; then
+        exit 0
+      fi
+      printf '%s poweroff failed; retry\n' "$(date -Is)" >>"$LOG" 2>/dev/null || true
+      sleep 30
+      ;;
+    *)
+      sleep "$INTERVAL"
+      ;;
+  esac
+done

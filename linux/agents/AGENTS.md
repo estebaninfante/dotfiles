@@ -2,6 +2,7 @@
 
 ## Harness
 - No reinicies ni pares `dsh-web`: mata el turno y las sesiones. Cerrá con `dsh-web --restart` para el usuario.
+- Antes de apagar la maquina, avisar por ntfy con `notify-ntfy.sh`; los apagados automaticos y el vigilante ya lo hacen.
 - Tras 2-3 intentos fallidos, escalá a un modelo superior con `codex-job` (brief por stdin; skill `escalar-a-modelo-superior`). Verificá lo que reporta.
 
 ## Intención

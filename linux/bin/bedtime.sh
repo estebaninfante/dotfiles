@@ -44,4 +44,6 @@ if skip; then
   exit 0
 fi
 
+/home/eztvn/.local/bin/notify-ntfy.sh "Hora de dormir" "La maquina se apaga automaticamente a las 21:00." 4 moon || true
+sleep 2
 systemctl poweroff
