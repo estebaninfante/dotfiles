@@ -139,9 +139,9 @@ check_test() {
         resultado="omarchy"
         titulo="Volvió a Omarchy"
         detalle="No hubo señales de Windows; la máquina volvió directo a Omarchy."
-        if [[ -z "$bb_after" || -z "$bl_after" ]]; then
+        if [[ -z "$bb_after" ]]; then
             confiable=false
-            detalle="No pude leer BOOTSTAT.DAT ni el log de rEFInd; no hay señales de Windows, pero la detección es incompleta."
+            detalle="No pude leer BOOTSTAT.DAT; no hay señales de Windows, pero la detección es incompleta."
         fi
     fi
 
