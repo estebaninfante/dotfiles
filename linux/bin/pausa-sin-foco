@@ -1,0 +1,248 @@
+#!/usr/bin/env bash
+# pausa-sin-foco — modo opcional: pausa el medio de una ventana al perder el foco.
+#
+# Mientras el modo está prendido:
+#   - una ventana que reproduce audio/video (vía MPRIS) pierde el foco -> se pausa;
+#   - esa misma ventana recupera el foco -> se reanuda si lo pausó este modo;
+#   - Spotify nunca se toca (su audio sigue aunque pierda el foco);
+#   - un reproductor sin ventana (música de fondo) tampoco se toca.
+#
+# El modo viene prendido por defecto y se apaga/prende desde el lanzador de
+# Omarchy (Trigger -> Toggle) o con este mismo comando. El servicio systemd
+# corre siempre; lo que cambia es la bandera.
+#
+# Estado: $XDG_STATE_HOME/pausa-sin-foco/{off,paused,events.log}
+#   off     existe => modo apagado
+#   paused  reproductores que pausó este modo (para reanudarlos al volver)
+#
+# Uso:
+#   pausa-sin-foco daemon          servicio systemd (bucle)
+#   pausa-sin-foco on|off|toggle   prender/apagar el modo
+#   pausa-sin-foco status          imprime on u off
+#   pausa-sin-foco tick            una sola pasada (pruebas)
+set -u
+
+STATE_DIR="${PAUSA_SIN_FOCO_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/pausa-sin-foco}"
+OFF_FLAG="$STATE_DIR/off"
+PAUSED_FILE="$STATE_DIR/paused"
+LOG_FILE="$STATE_DIR/events.log"
+LOCK_FILE="$STATE_DIR/lock"
+INTERVAL="${PAUSA_SIN_FOCO_INTERVAL:-0.7}"
+HYPRCTL="${PAUSA_SIN_FOCO_HYPRCTL:-hyprctl}"
+
+mkdir -p "$STATE_DIR" 2>/dev/null || true
+
+log() {
+    printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG_FILE" 2>/dev/null || true
+    local size
+    size=$(stat -c %s "$LOG_FILE" 2>/dev/null || echo 0)
+    if [ "$size" -gt 200000 ]; then
+        tail -n 500 "$LOG_FILE" >"$LOG_FILE.tmp" 2>/dev/null \
+            && mv -f "$LOG_FILE.tmp" "$LOG_FILE" 2>/dev/null || true
+    fi
+}
+
+notify() {
+    if command -v notify >/dev/null 2>&1; then
+        notify --app-name "Pausa sin foco" -g "󰏤" -t 2500 "$1" "$2" 2>/dev/null || true
+    else
+        notify-send -a "Pausa sin foco" -t 2500 "$1" "$2" 2>/dev/null || true
+    fi
+}
+
+is_on() { [ ! -e "$OFF_FLAG" ]; }
+
+paused_has() { grep -Fxq -- "$1" "$PAUSED_FILE" 2>/dev/null; }
+
+paused_add() {
+    paused_has "$1" || printf '%s\n' "$1" >>"$PAUSED_FILE"
+}
+
+paused_del() {
+    [ -f "$PAUSED_FILE" ] || return 0
+    local tmp="$PAUSED_FILE.tmp.$$"
+    grep -Fxv -- "$1" "$PAUSED_FILE" >"$tmp" 2>/dev/null
+    mv -f "$tmp" "$PAUSED_FILE"
+    [ -s "$PAUSED_FILE" ] || rm -f "$PAUSED_FILE"
+}
+
+# Reanuda solo lo que pausó este modo y que sigue en pausa.
+release_paused() {
+    [ -s "$PAUSED_FILE" ] || return 0
+    local player status
+    mapfile -t players <"$PAUSED_FILE"
+    for player in "${players[@]}"; do
+        [ -n "$player" ] || continue
+        status=$(playerctl -p "$player" status 2>/dev/null) || continue
+        if [ "$status" = "Paused" ] && playerctl -p "$player" play >/dev/null 2>&1; then
+            log "reanudado $player (modo apagado)"
+        fi
+    done
+    rm -f "$PAUSED_FILE"
+    log "pausas propias liberadas"
+}
+
+# Si el entorno de systemd no trae la firma de Hyprland, búscala entre las
+# instancias vivas (el socket de comandos responde).
+ensure_hypr_env() {
+    "$HYPRCTL" -j monitors >/dev/null 2>&1 && return 0
+    local dir sig
+    for dir in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/hypr/*; do
+        [ -S "$dir/.socket.sock" ] || continue
+        sig=${dir##*/}
+        if HYPRLAND_INSTANCE_SIGNATURE="$sig" "$HYPRCTL" -j monitors >/dev/null 2>&1; then
+            export HYPRLAND_INSTANCE_SIGNATURE="$sig"
+            log "instancia de Hyprland detectada: $sig"
+            return 0
+        fi
+    done
+    return 1
+}
+
+ppid_of() { awk '/^PPid:/ {print $2}' "/proc/$1/status" 2>/dev/null; }
+
+# ¿Esta ventana (o el proceso del reproductor) pertenece al mismo árbol?
+# Lo normal es que el PID del reproductor sea el de la ventana (Brave,
+# Chromium, Firefox, mpv, VLC...). El árbol cubre apps que delegan el MPRIS
+# a un proceso hijo.
+player_has_window() {
+    local pid=$1 clients=$2 cp p depth
+    case " $clients " in *" $pid "*) return 0 ;; esac
+    for cp in $clients; do
+        p="$cp"
+        depth=0
+        while [ "$p" -gt 1 ] && [ "$depth" -lt 6 ]; do
+            p=$(ppid_of "$p")
+            [ -n "$p" ] || break
+            [ "$p" = "$pid" ] && return 0
+            depth=$((depth + 1))
+        done
+    done
+    p="$pid"
+    depth=0
+    while [ "$p" -gt 1 ] && [ "$depth" -lt 6 ]; do
+        p=$(ppid_of "$p")
+        [ -n "$p" ] || break
+        case " $clients " in *" $p "*) return 0 ;; esac
+        depth=$((depth + 1))
+    done
+    return 1
+}
+
+tick() {
+    local active_json active_pid clients seen busname pid pname status focused has_window
+    local entries entry
+
+    active_json=$("$HYPRCTL" -j activewindow 2>/dev/null) || return 1
+    active_pid=$(jq -r '.pid // empty' <<<"$active_json" 2>/dev/null)
+    clients=$("$HYPRCTL" -j clients 2>/dev/null | jq -r '.[].pid // empty' 2>/dev/null | tr '\n' ' ')
+
+    # Un fallo de busctl no debe hacer creer que no hay reproductores.
+    local bus_list
+    bus_list=$(busctl --user list --no-legend 2>/dev/null) || return 0
+    seen=""
+
+    while read -r busname pid; do
+        [ -n "$busname" ] || continue
+        pname=${busname#org.mpris.MediaPlayer2.}
+        case "${pname,,}" in
+            *spotify*|playerctld) continue ;;
+        esac
+        [ -n "$pid" ] && [ "$pid" != "-" ] || continue
+        status=$(playerctl -p "$pname" status 2>/dev/null) || continue
+        seen="$seen $pname"
+
+        focused=0
+        [ -n "$active_pid" ] && [ "$active_pid" = "$pid" ] && focused=1
+        has_window=0
+        if [ "$focused" = 0 ] && player_has_window "$pid" "${clients:-}"; then
+            has_window=1
+        fi
+
+        if [ "$focused" = 1 ]; then
+            if paused_has "$pname"; then
+                if [ "$status" = "Paused" ] && playerctl -p "$pname" play >/dev/null 2>&1; then
+                    log "reanudado $pname (recuperó el foco)"
+                fi
+                paused_del "$pname"
+            fi
+        elif [ "$has_window" = 1 ]; then
+            if [ "$status" = "Playing" ]; then
+                if playerctl -p "$pname" pause >/dev/null 2>&1; then
+                    paused_add "$pname"
+                    log "pausado $pname (perdió el foco)"
+                fi
+            elif [ "$status" = "Stopped" ]; then
+                paused_del "$pname"
+            fi
+        else
+            # Sin ventana no hay foco que cuidar (música de fondo).
+            paused_del "$pname"
+        fi
+    done < <(awk '$1 ~ /^org\.mpris\.MediaPlayer2\./ && $2 ~ /^[0-9]+$/ {print $1, $2}' <<<"$bus_list")
+
+    # Reproductor cerrado mientras estaba pausado por nosotros: olvidarlo.
+    if [ -s "$PAUSED_FILE" ]; then
+        mapfile -t entries <"$PAUSED_FILE"
+        for entry in "${entries[@]}"; do
+            [ -n "$entry" ] || continue
+            case " $seen " in
+                *" $entry "*) ;;
+                *) paused_del "$entry"; log "olvidado $entry (ya no está)" ;;
+            esac
+        done
+    fi
+}
+
+daemon() {
+    exec 9>"$LOCK_FILE"
+    flock -n 9 || { echo "pausa-sin-foco: ya hay un daemon corriendo" >&2; exit 0; }
+    trap 'log "daemon detenido"; exit 0' TERM INT
+    log "daemon iniciado (modo $(is_on && echo prendido || echo apagado))"
+    ensure_hypr_env || log "Hyprland todavía no responde; se reintenta"
+    while :; do
+        if is_on; then
+            tick || ensure_hypr_env || true
+        elif [ -s "$PAUSED_FILE" ]; then
+            release_paused
+        fi
+        sleep "$INTERVAL"
+    done
+}
+
+case "${1:-status}" in
+    daemon) daemon ;;
+    tick)
+        if is_on; then tick; else release_paused; fi
+        ;;
+    on)
+        rm -f "$OFF_FLAG"
+        log "modo prendido"
+        notify "Modo sin foco: prendido" "Videos y audio se pausan al perder el foco"
+        ;;
+    off)
+        mkdir -p "$STATE_DIR" && : >"$OFF_FLAG"
+        release_paused
+        log "modo apagado"
+        notify "Modo sin foco: apagado" "Videos y audio siguen al cambiar de ventana"
+        ;;
+    toggle)
+        if is_on; then
+            mkdir -p "$STATE_DIR" && : >"$OFF_FLAG"
+            release_paused
+            log "modo apagado"
+            notify "Modo sin foco: apagado" "Videos y audio siguen al cambiar de ventana"
+        else
+            rm -f "$OFF_FLAG"
+            log "modo prendido"
+            notify "Modo sin foco: prendido" "Videos y audio se pausan al perder el foco"
+        fi
+        ;;
+    status)
+        if is_on; then echo on; else echo off; fi
+        ;;
+    *)
+        echo "Uso: pausa-sin-foco {daemon|tick|on|off|toggle|status}" >&2
+        exit 1
+        ;;
+esac

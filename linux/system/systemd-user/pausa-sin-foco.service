@@ -1,0 +1,19 @@
+# Modo sin foco: pausa video/audio de una ventana al perder el foco.
+# El daemon corre siempre; el modo se prende/apaga con la bandera
+# ~/.local/state/pausa-sin-foco/off (lanzador de Omarchy -> Trigger -> Toggle).
+[Unit]
+Description=Modo sin foco: pausa medios al perder el foco (pausa-sin-foco)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/pausa-sin-foco daemon
+Restart=always
+RestartSec=2
+# El daemon busca el socket de Hyprland si el entorno no trae la firma.
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+Environment=WAYLAND_DISPLAY=wayland-1
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%U/bus
+
+[Install]
+WantedBy=graphical-session.target

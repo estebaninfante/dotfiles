@@ -34,3 +34,6 @@ clipboard-sync.service
 wallpaper-sync.path
 wallpaper-sync.service
 wallpaper-sync.timer
+
+# Modo sin foco: pausa video/audio al perder el foco (Spotify queda afuera).
+pausa-sin-foco.service
