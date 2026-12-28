@@ -157,6 +157,19 @@ if [ "$HAVE_JACK" = 1 ]; then
   amixer -c "$CARD" sset 'PCM' 255 >/dev/null 2>&1 || true
 fi
 
+# Al salir (SIGTERM de systemd, cierre de sesión, Ctrl-C) dejar el amplificador
+# del puerto que corresponde al jack antes de apagarse. Si no, en este codec
+# los auriculares quedan en mute al parar el guardián y Spotify deja de sonar.
+fix_amps_on_exit() {
+  [ "$HAVE_JACK" = 1 ] || return 0
+  case "$(jack_state)" in
+    on)  amp Headphone on;  amp Speaker off ;;
+    off) amp Speaker on;    amp Headphone off ;;
+  esac
+}
+trap fix_amps_on_exit EXIT
+trap 'exit 0' TERM INT
+
 while true; do
   ensure_analog_profile
   ensure_default_sink

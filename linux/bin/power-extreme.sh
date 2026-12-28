@@ -75,7 +75,9 @@ STOP_USER_UNITS=(
   airbnb-trip-compare.service
   kanvas.service pi-desktop.service
   # audio de micrófono procesado, entrada e input automation
-  mic-gain.service audio-jack-guard.service
+  mic-gain.service
+  # audio-jack-guard NO va acá: al pararlo, este codec deja el amplificador de
+  # auriculares en mute y Spotify deja de sonar por el jack.
   ydotoold.service mnt-blackmagic.service
   # salida de voz (deja avisos sonoros apagados; queda el aviso de escritorio)
   voice-daemon.service omarchy-migrate-notify.service

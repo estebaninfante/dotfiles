@@ -454,7 +454,9 @@ activarlo tiene que ser una decisión explícita.
   `omarchy-crash-watch`, `omarchy-migrate-notify`, `airbnb-trip-compare`,
   `talk-command`.
 - **Audio de micrófono, entrada e input automation:** `mic-bt-fx`, `mic-gain`,
-  `audio-jack-guard`, `ydotoold`, `mnt-blackmagic`.
+  `ydotoold`, `mnt-blackmagic`. `audio-jack-guard` **queda vivo**: al pararlo
+  este codec (ALC257) deja el amplificador de auriculares en mute y no se oye
+  nada por el jack.
 - **Timers y paths** que despiertan la CPU: `wallpaper-power-guard.timer` (¡cada
   20 s!), `dev-sync`, `dotfiles-sync`, `ai-chats-sync`, `harness-research`,
   `res-budget`, `res-reap`, `rig-db-sync`, `tmux-reap`, `lan-mouse-auto`,
