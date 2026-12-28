@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Collapsible prompt box",
+    "description": "Collapses the prompt composer to a single line so the conversation stays readable; the draft is kept and the same button expands it again."
+  }
+}

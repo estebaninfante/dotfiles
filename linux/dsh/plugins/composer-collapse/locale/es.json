@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cuadro de prompts plegable",
+    "description": "Pliega el cuadro de texto del composer a una línea para poder leer la conversación; el borrador no se pierde y el mismo botón lo agranda de nuevo."
+  }
+}
