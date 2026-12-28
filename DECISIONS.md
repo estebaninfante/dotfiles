@@ -3,6 +3,17 @@
 Registro de decisiones de arquitectura del repo: qué se eligió, por qué y qué
 se descartó. Las entradas no se reescriben; se agregan.
 
+## 2026-12-27 — `audio-jack-guard` queda vivo también en ahorro extremo
+
+**Contexto.** Al entrar al modo extremo (batería) se paraba `audio-jack-guard`;
+en este codec (ALC257) el amplificador de auriculares quedaba en mute y Spotify
+dejaba de sonar por el jack.
+
+**Qué se eligió.** Sacarlo de `STOP_USER_UNITS` en `power-extreme.sh` y, en el
+guardián, dejar el amplificador correcto al recibir SIGTERM/INT (trap). El
+gasto es ~3 % de un núcleo; a cambio, el audio por jack cambia solo al
+enchufar/desenchufar y sigue funcionando en ahorro extremo.
+
 ## 2026-11-24 — Revertido: `kindle-usbnet` vuelve a autoactivarse (el pasador lo necesita)
 
 **Contexto.** Dejar el enlace USB opt-in dejó la barra en wifi y sin ethernet,
