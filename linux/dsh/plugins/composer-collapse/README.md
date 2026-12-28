@@ -3,8 +3,9 @@
 Agrega un botón rotulado (`Colapsar` / `Mostrar`, con chevron) a la izquierda de
 los controles del composer de DSH Web. El botón pliega el cuadro de texto de
 los prompts a una sola línea (con scroll interno) para que la conversación
-quede legible mientras escribís. El borrador no se toca: el mismo botón lo
-vuelve a agrandar.
+quede legible mientras escribís. Al plegar queda a la vista la última línea,
+donde está el cursor, para poder seguir escribiendo. El borrador no se toca:
+el mismo botón lo vuelve a agrandar.
 
 El estado del botón queda en `localStorage` (`dsh.composer.collapsed`), así que
 sobrevive a un refresco de la página. El botón no se queda el foco al hacer

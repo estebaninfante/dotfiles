@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
 	factory: (require) => {
 		const React = require("react");
 		const h = React.createElement;
-		const { useEffect, useState } = React;
+		const { useEffect, useLayoutEffect, useRef, useState } = React;
 
 		const STORAGE_KEY = "dsh.composer.collapsed";
 		const CSS = [
@@ -58,7 +58,23 @@ window.__ModuleLoader__.load({
 
 		function CollapseToggle() {
 			const [collapsed, setCollapsed] = useState(leido);
+			const buttonRef = useRef(null);
 			useEffect(() => guardar(collapsed), [collapsed]);
+			// Al plegar, el scrollport pasa de 14 líneas a una. Sin esto conserva el
+			// scrollTop de antes (0) y queda a la vista la primera línea, no la que
+			// el usuario está escribiendo. Lo llevamos al final en el mismo commit
+			// del cambio de altura y de nuevo en el frame siguiente por si el
+			// navegador reacomoda el scroll después.
+			useLayoutEffect(() => {
+				if (!collapsed) return;
+				const card = buttonRef.current?.closest("[data-composer-card]");
+				const scroll = card?.querySelector("[data-input-scroll]");
+				if (!scroll) return;
+				const toEnd = () => { scroll.scrollTop = scroll.scrollHeight; };
+				toEnd();
+				const raf = requestAnimationFrame(toEnd);
+				return () => cancelAnimationFrame(raf);
+			}, [collapsed]);
 			const label = collapsed ? "Mostrar el cuadro de texto" : "Colapsar el cuadro a una línea";
 			return h(
 				React.Fragment,
@@ -67,6 +83,7 @@ window.__ModuleLoader__.load({
 				h(
 					"button",
 					{
+						ref: buttonRef,
 						type: "button",
 						className: "cc-btn",
 						"data-composer-collapse": collapsed ? "true" : "false",
