@@ -42,7 +42,8 @@ log() {
     fi
 }
 
-notify() {
+aviso() {
+    [ "${PAUSA_SIN_FOCO_NOTIFY:-1}" = "1" ] || return 0
     if command -v notify >/dev/null 2>&1; then
         notify --app-name "Pausa sin foco" -g "󰏤" -t 2500 "$1" "$2" 2>/dev/null || true
     else
@@ -130,12 +131,14 @@ player_has_window() {
 }
 
 tick() {
-    local active_json active_pid clients seen busname pid pname status focused has_window
-    local entries entry
+    local active_json active_pid active_addr clients_json clients seen busname pid pname status focused has_window
+    local entries entry title match_addr
 
     active_json=$("$HYPRCTL" -j activewindow 2>/dev/null) || return 1
     active_pid=$(jq -r '.pid // empty' <<<"$active_json" 2>/dev/null)
-    clients=$("$HYPRCTL" -j clients 2>/dev/null | jq -r '.[].pid // empty' 2>/dev/null | tr '\n' ' ')
+    active_addr=$(jq -r '.address // empty' <<<"$active_json" 2>/dev/null)
+    clients_json=$("$HYPRCTL" -j clients 2>/dev/null)
+    clients=$(jq -r '.[].pid // empty' <<<"$clients_json" 2>/dev/null | tr '\n' ' ')
 
     # Un fallo de busctl no debe hacer creer que no hay reproductores.
     local bus_list
@@ -154,6 +157,22 @@ tick() {
 
         focused=0
         [ -n "$active_pid" ] && [ "$active_pid" = "$pid" ] && focused=1
+        # Un navegador tiene varias ventanas con el mismo PID. El título de la
+        # ventana activa dice si la ventana enfocada es justo la que reproduce:
+        # el título del MPRIS (el video) aparece en el título de esa ventana.
+        # Si no hay título MPRIS o no matchea ninguna ventana, manda el PID.
+        if [ "$focused" = 1 ] && [ -n "$active_addr" ] && [ -n "$clients_json" ]; then
+            title=$(playerctl -p "$pname" metadata --format '{{title}}' 2>/dev/null | head -1)
+            if [ -n "$title" ]; then
+                match_addr=$(jq -r --argjson pid "$pid" --arg title "$title" \
+                    '[.[] | select(.pid == $pid)
+                          | select(((.title // "") | ascii_downcase) | contains($title | ascii_downcase))
+                          | .address] | first // empty' <<<"$clients_json" 2>/dev/null)
+                if [ -n "$match_addr" ] && [ "$match_addr" != "$active_addr" ]; then
+                    focused=0
+                fi
+            fi
+        fi
         has_window=0
         if [ "$focused" = 0 ] && player_has_window "$pid" "${clients:-}"; then
             has_window=1
@@ -218,24 +237,24 @@ case "${1:-status}" in
     on)
         rm -f "$OFF_FLAG"
         log "modo prendido"
-        notify "Modo sin foco: prendido" "Videos y audio se pausan al perder el foco"
+        aviso "Modo sin foco: prendido" "Videos y audio se pausan al perder el foco"
         ;;
     off)
         mkdir -p "$STATE_DIR" && : >"$OFF_FLAG"
         release_paused
         log "modo apagado"
-        notify "Modo sin foco: apagado" "Videos y audio siguen al cambiar de ventana"
+        aviso "Modo sin foco: apagado" "Videos y audio siguen al cambiar de ventana"
         ;;
     toggle)
         if is_on; then
             mkdir -p "$STATE_DIR" && : >"$OFF_FLAG"
             release_paused
             log "modo apagado"
-            notify "Modo sin foco: apagado" "Videos y audio siguen al cambiar de ventana"
+            aviso "Modo sin foco: apagado" "Videos y audio siguen al cambiar de ventana"
         else
             rm -f "$OFF_FLAG"
             log "modo prendido"
-            notify "Modo sin foco: prendido" "Videos y audio se pausan al perder el foco"
+            aviso "Modo sin foco: prendido" "Videos y audio se pausan al perder el foco"
         fi
         ;;
     status)

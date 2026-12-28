@@ -65,6 +65,10 @@
   // Toques de la tablet: dibuja en la compu los dedos/lápiz que apoyás en Weylus
   "trigger.toggle.wireless-control-toques": {"icon":"󰟸","label":"Toques de la tablet","aliases":["toques","wireless toques","dedos tablet"],"description":"Muestra en la compu dónde tocás la tablet (Wireless Control)","checked":"test -f ~/.local/state/wireless-control-toques/on","action":"~/.local/bin/wireless-control-toques toggle"},
 
+  // Modo sin foco: pausa el video/audio de una ventana al perder el foco.
+  // Spotify nunca se toca. Prendido por defecto; este ítem lo apaga y lo prende.
+  "trigger.toggle.pausa-sin-foco": {"icon":"󰏤","label":"Modo sin foco","aliases":["sin foco","pausa","pausar","youtube","medios","concentracion","spotify"],"description":"Pausa el video y el audio de una ventana al perder el foco; al volver sigue solo. Spotify sigue sonando. Prendido por defecto","checked":"test ! -f ~/.local/state/pausa-sin-foco/off","action":"~/.local/bin/pausa-sin-foco toggle"},
+
   // Proyectos web propios: cada uno se abre como app (ventana sin navegador) y
   // levanta su servidor si está apagado. El atajo vive en
   // ~/.local/share/applications/<nombre>.desktop (webapp-launch <dir> --install).
